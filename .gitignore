@@ -1,0 +1,14 @@
+# Local/editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+
+# Python/tool caches
+__pycache__/
+*.pyc
+
+# Local secrets and machine-specific files
+.env
+.env.*
+!.env.example
