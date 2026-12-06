@@ -328,7 +328,11 @@
     controls.update();
   }
   function applyViewShift(){
+    // The bubble HUD floats over the scene without covering it, so
+    // the camera never slides for a tray any more — opening or
+    // closing one leaves the view (and any drag) exactly where it was.
     clearViewShift();
+    return;
     if (!openTrayId || hudHidden) return;
     var tray = document.getElementById(openTrayId);
     if (!tray) return;

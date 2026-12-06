@@ -35,10 +35,9 @@
   .rail{
     position:absolute; top:50%; transform:translateY(-50%); z-index:30;
     display:flex; flex-direction:column; align-items:center; gap:8px;
-    background:rgba(84,92,114,.20); border:1px solid rgba(255,255,255,.13);
-    border-radius:999px; padding:10px 8px;
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    box-shadow:0 10px 28px rgba(0,0,0,.35);
+    background:none; border:none;
+    padding:10px 8px;
+    box-shadow:none;
     transition:opacity .35s ease, transform .38s cubic-bezier(.22,1,.36,1);
   }
   /* ---------- HUD clear-view: hide the rails, or let them fade back ----------
@@ -113,7 +112,7 @@
   .orb-ball .disc{position:absolute; inset:0; border-radius:50%; pointer-events:none}
   .orb-ball svg{position:relative}
   .sel-thumb{
-    display:none; width:88px; height:88px; margin:0 auto 8px; border-radius:20px;
+    display:none; width:88px; height:88px; margin:0 auto 8px; border-radius:50%;
     border:1px solid var(--line); object-fit:contain;
     background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.35), rgba(30,34,48,.5) 75%);
   }
@@ -174,9 +173,9 @@
      tray is open, so you can always see which sphere a tray grew from. */
   .tray{
     position:absolute; top:50%; z-index:29;
-    background:rgba(18,20,28,.44); border:1px solid var(--line); border-radius:26px;
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-    box-shadow:0 12px 30px rgba(0,0,0,.28);
+    background:radial-gradient(ellipse 120% 105% at 50% 42%, rgba(18,20,28,.52), rgba(18,20,28,.18) 62%, transparent 78%);
+    border:none; border-radius:46% 54% 52% 48% / 44% 47% 53% 56%;
+    box-shadow:none;
     padding:10px 12px; width:max-content;
     max-width:min(520px, calc(100vw - 86px));
     max-height:88vh; overflow-y:auto; overscroll-behavior:contain;
@@ -187,10 +186,10 @@
   /* Left-rail trays bloom out to the right of the left rail, growing
      from the sphere's own centre-line. */
   .tray.from-left{left:calc(78px + env(safe-area-inset-left)); transform-origin:0% 50%; transform:translate(-26px,-50%) scale(.45); border-radius:999px}
-  .tray.from-left.open{transform:translate(0,-50%) scale(1); border-radius:26px}
+  .tray.from-left.open{transform:translate(0,-50%) scale(1); border-radius:46% 54% 52% 48% / 44% 47% 53% 56%}
   /* Right-rail trays bloom out to the left of the right rail. */
   .tray.from-right{right:calc(78px + env(safe-area-inset-right)); transform-origin:100% 50%; transform:translate(26px,-50%) scale(.45); border-radius:999px}
-  .tray.from-right.open{transform:translate(0,-50%) scale(1); border-radius:26px}
+  .tray.from-right.open{transform:translate(0,-50%) scale(1); border-radius:46% 54% 52% 48% / 44% 47% 53% 56%}
   .tray.open{opacity:1; pointer-events:auto}
   #tray-selected{width:min(430px, calc(100vw - 86px))}
   /* The five petal spheres under every tray title (injected by script). */
@@ -255,7 +254,7 @@
     position:absolute; top:calc(48px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
     z-index:32; display:none; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;
     background:rgba(16,17,22,.88); border:1px solid rgba(242,179,61,.55); color:var(--text);
-    font-size:12.5px; font-weight:700; padding:8px 10px 8px 14px; border-radius:16px;
+    font-size:12.5px; font-weight:700; padding:8px 12px 8px 16px; border-radius:999px;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     box-shadow:0 10px 26px rgba(0,0,0,.4); max-width:calc(100vw - 32px); text-align:center;
   }
@@ -272,7 +271,7 @@
     position:absolute; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
     z-index:34; display:none; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;
     background:rgba(16,17,22,.92); border:1px solid rgba(242,179,61,.7); color:var(--text);
-    font-size:12.5px; font-weight:700; padding:7px 8px 7px 13px; border-radius:16px;
+    font-size:12.5px; font-weight:700; padding:7px 10px 7px 15px; border-radius:999px;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     box-shadow:0 10px 26px rgba(0,0,0,.4); max-width:calc(100vw - 32px); text-align:center;
     transition:opacity .3s ease;
@@ -306,13 +305,14 @@
 
   /* ---------- Subcategories inside a tray ---------- */
   .subcat{
-    background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.10);
-    border-radius:16px; padding:8px 8px 9px; margin-top:8px;
+    background:none; border:none;
+    padding:6px 8px 8px; margin-top:10px;
   }
   .subcat:first-of-type{margin-top:0}
   .subcat-title{
     font-size:11px; font-weight:800; letter-spacing:.07em; text-transform:uppercase;
-    color:var(--accent); text-align:center; margin:0 0 7px;
+    color:var(--accent); text-align:center; margin:0 auto 7px; width:fit-content;
+    padding:4px 14px; border-radius:999px; background:rgba(242,179,61,.13);
   }
   .subcat .counts:first-child{margin-top:0}
 
@@ -347,11 +347,12 @@
   .tray .row + .row{margin-top:6px}
   .tray-title{
     font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
-    color:var(--muted); text-align:center; margin:0 0 8px;
+    color:var(--muted); text-align:center; margin:0 auto 8px; width:fit-content;
+    padding:5px 16px; border-radius:999px; background:rgba(255,255,255,.07);
   }
   .chip{
     border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--text);
-    border-radius:12px; padding:7px 11px; font-weight:700; font-size:13.5px; cursor:pointer;
+    border-radius:999px; padding:7px 14px; font-weight:700; font-size:13.5px; cursor:pointer;
     display:inline-flex; align-items:center; gap:6px; min-height:44px;
   }
   .chip svg{width:18px; height:18px}
@@ -378,7 +379,7 @@
   .hex-preview{width:36px; height:36px; border-radius:50%; border:2px solid rgba(255,255,255,.55); flex:none}
   .hex-input{
     width:108px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
-    border-radius:10px; padding:8px 10px; min-height:44px; font-variant-numeric:tabular-nums;
+    border-radius:999px; padding:8px 14px; min-height:44px; font-variant-numeric:tabular-nums; text-align:center;
     text-transform:uppercase; user-select:text; -webkit-user-select:text;
   }
   .slider-row{display:flex; align-items:center; gap:8px; padding:2px 4px}
@@ -390,14 +391,14 @@
   .sel-meta{font-size:13px; font-weight:600; color:#dfe3ee; text-align:center; margin:0 0 8px; font-variant-numeric:tabular-nums}
   .num-input{
     width:86px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
-    border-radius:10px; padding:8px 10px; min-height:44px; font-variant-numeric:tabular-nums;
+    border-radius:999px; padding:8px 14px; min-height:44px; font-variant-numeric:tabular-nums; text-align:center;
     user-select:text; -webkit-user-select:text;
   }
   .file-name-row{display:flex; align-items:center; gap:8px; justify-content:center; margin-top:8px; flex-wrap:wrap}
   .file-name-row label{font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
   .file-name-input{
     flex:1 1 180px; min-width:0; max-width:260px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
-    border-radius:10px; padding:8px 10px; min-height:44px;
+    border-radius:999px; padding:8px 16px; min-height:44px; text-align:center;
     user-select:text; -webkit-user-select:text;
   }
 
@@ -410,7 +411,7 @@
   #err{
     position:absolute; left:12px; top:12px; z-index:40; display:none;
     background:rgba(58,17,19,.92); color:#ffd7d7; border:1px solid #e5484d;
-    padding:10px 12px; border-radius:10px; font-size:13px; max-width:min(90vw,480px);
+    padding:10px 18px; border-radius:999px; font-size:13px; max-width:min(90vw,480px);
     white-space:pre-wrap;
   }
   @media (max-width:480px){
@@ -512,7 +513,7 @@
       transform-origin:50% 100%;
       transform:translateY(26px) scale(.45); border-radius:999px;
     }
-    .tray.from-left.open, .tray.from-right.open{transform:translateY(0) scale(1); border-radius:26px}
+    .tray.from-left.open, .tray.from-right.open{transform:translateY(0) scale(1); border-radius:46% 54% 52% 48% / 44% 47% 53% 56%}
     #tray-selected{width:auto}
   }
 
@@ -534,7 +535,7 @@
   .ts-tools{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px}
   .ts-cut-label{font-size:12.5px; font-weight:700; color:var(--muted); align-self:center}
   #ts-stage-wrap{
-    flex:1 1 auto; min-height:170px; position:relative; border:1px solid var(--line); border-radius:16px; overflow:hidden;
+    flex:1 1 auto; min-height:170px; position:relative; border:none; border-radius:44% 56% 50% 50% / 38% 42% 58% 62%; overflow:hidden;
     background:repeating-conic-gradient(rgba(255,255,255,.13) 0% 25%, rgba(255,255,255,.05) 0% 50%) 0 0/22px 22px, #14161d;
   }
   #ts-stage{position:absolute; inset:0; width:100%; height:100%; touch-action:none; display:block}
@@ -556,14 +557,14 @@
     display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer;
   }
   .ts-tray-item img{
-    width:52px; height:52px; object-fit:contain; border-radius:12px; border:1px solid var(--line);
+    width:52px; height:52px; object-fit:cover; border-radius:50%; border:2px solid rgba(255,255,255,.35);
     background:repeating-conic-gradient(rgba(255,255,255,.13) 0% 25%, rgba(255,255,255,.05) 0% 50%) 0 0/12px 12px, #14161d;
     pointer-events:none;
   }
   .ts-tray-item span{font-size:10.5px; font-weight:700; text-align:center; line-height:1.15; max-width:62px}
   .ts-text-input{
     flex:1 1 150px; min-width:0; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
-    border-radius:10px; padding:8px 10px; min-height:44px; user-select:text; -webkit-user-select:text;
+    border-radius:999px; padding:8px 16px; min-height:44px; text-align:center; user-select:text; -webkit-user-select:text;
   }
 
   /* ---------- 3D cut overlay + locomotion ---------- */
