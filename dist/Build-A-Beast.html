@@ -579,19 +579,30 @@
   .rig-note b{color:var(--accent)}
 
   /* ---------- All-spheres tools: tray actions are spheres too ---------- */
+  .chip, .wide-btn{position:relative; justify-content:center}
+  .chip .chip-ico{display:inline-flex; align-items:center; justify-content:center; pointer-events:none}
+  .chip .chip-ico svg{width:24px; height:24px}
+  .chip .chip-num{font-size:15px; font-weight:800; font-variant-numeric:tabular-nums}
+  .chip .chip-label{
+    position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%) translateY(3px);
+    background:rgba(16,17,22,.92); border:1px solid var(--line); color:var(--text);
+    font-size:12px; font-weight:700; padding:5px 12px; border-radius:999px; white-space:nowrap;
+    opacity:0; pointer-events:none; transition:opacity .15s ease, transform .15s ease; z-index:40;
+  }
+  .chip:hover .chip-label, .chip:focus-visible .chip-label{opacity:1; transform:translateX(-50%) translateY(0)}
   .tray .chip, .tray .wide-btn{
-    width:80px; height:80px; min-width:80px; min-height:80px; border-radius:50%;
+    width:64px; height:64px; min-width:64px; min-height:64px; border-radius:50%;
     padding:9px; font-size:10.5px; line-height:1.15; text-align:center;
     justify-content:center; white-space:normal; overflow:hidden;
     background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.92), rgba(56,64,88,.85) 70%);
     border:2px solid rgba(255,255,255,.14);
     box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35);
   }
-  .tray .chip svg{width:16px; height:16px; flex:none}
+  .tray .chip svg{width:24px; height:24px; flex:none}
   .tray .chip[aria-pressed="true"]{background:radial-gradient(circle at 32% 26%, #ffd98a, var(--accent) 72%); color:var(--accent-ink); border-color:var(--accent)}
   .tray .chip.danger{border-color:rgba(255,120,120,.55)}
   .tray .row{gap:10px 8px; align-items:flex-start}
-  .rail{background:rgba(84,92,114,.38)}
+  .rail{background:none}
   .rail .sphere{filter:brightness(1.25)}
 
   /* Around bar retired: Walk mobility covers getting round the build */
@@ -1068,6 +1079,7 @@
     </div>
     <div class="row">
       <button class="chip" id="sel-dupe">Duplicate</button>
+      <button class="chip" id="sel-mirror">Mirror part</button>
       <button class="chip danger" id="sel-delete">Delete</button>
     </div>
     <div class="row">
@@ -2096,21 +2108,21 @@
     if (tray) tray.classList.toggle('is-locked', !!selected && isLocked(selected));
     if (!selection.length){
       pill.className = 'lock-pill'; pillText.textContent = 'Nothing selected';
-      toggle.textContent = 'Lock selected'; toggle.setAttribute('aria-pressed', 'false');
+      setChipLabel(toggle, 'Lock selected'); toggle.setAttribute('aria-pressed', 'false');
       return;
     }
     if (allLocked){
       pill.className = 'lock-pill on';
       pillText.textContent = selection.length === 1 ? 'Locked — it stays put' : 'All ' + selection.length + ' selected parts locked';
-      toggle.textContent = 'Unlock selected'; toggle.setAttribute('aria-pressed', 'true');
+      setChipLabel(toggle, 'Unlock selected'); toggle.setAttribute('aria-pressed', 'true');
     } else if (lockedSel > 0){
       pill.className = 'lock-pill mixed';
       pillText.textContent = lockedSel + ' of ' + selection.length + ' selected locked';
-      toggle.textContent = 'Lock selected'; toggle.setAttribute('aria-pressed', 'false');
+      setChipLabel(toggle, 'Lock selected'); toggle.setAttribute('aria-pressed', 'false');
     } else {
       pill.className = 'lock-pill';
       pillText.textContent = selection.length === 1 ? 'Not locked' : 'None of the ' + selection.length + ' selected locked';
-      toggle.textContent = 'Lock selected'; toggle.setAttribute('aria-pressed', 'false');
+      setChipLabel(toggle, 'Lock selected'); toggle.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -2431,12 +2443,40 @@
     strokeMesh.geometry.dispose();
     strokeMesh.geometry = g;
   }
+  var chainTarget = null, chainEnd = null;
+  function rebuildStrokeMesh(mesh, pts, rad){
+    var v = pts.map(function(q){ return new THREE.Vector3(q[0], q[1], q[2]); });
+    mesh.geometry.dispose();
+    if (v.length < 2){
+      mesh.geometry = new THREE.SphereGeometry(rad * 1.4, 12, 10);
+      mesh.position.copy(v[0]);
+      return;
+    }
+    mesh.position.set(0, 0, 0);
+    var curve = new THREE.CatmullRomCurve3(v);
+    mesh.geometry = new THREE.TubeGeometry(curve, Math.min(220, Math.max(16, v.length * 3)), rad, 8, false);
+  }
   function startStroke(e){
     var p = pointOnDrawPlane(e, new THREE.Vector3());
     if (!p) return false;
     drawing = true;
     controls.enabled = false;
-    strokePts = [p.clone()];
+    // Build off the first line: a new stroke that starts near the end
+    // of an existing pen stroke snaps onto that end and continues it,
+    // so close lines grow into one part instead of littering pieces.
+    chainTarget = null; chainEnd = null;
+    var snapR = Math.max(0.6, brushRadius() * 5), bestD = snapR * snapR, snapPt = null;
+    items.forEach(function(o){
+      if (!o.userData || o.userData.kind !== 'stroke' || !o.userData.points || o.userData.points.length < 2) return;
+      var pts = o.userData.points;
+      [[pts[0], 'start'], [pts[pts.length - 1], 'end']].forEach(function(pair){
+        var q = pair[0];
+        var dx = q[0] - p.x, dy = q[1] - p.y, dz = q[2] - p.z;
+        var d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD){ bestD = d2; chainTarget = o; chainEnd = pair[1]; snapPt = q; }
+      });
+    });
+    strokePts = snapPt ? [new THREE.Vector3(snapPt[0], snapPt[1], snapPt[2]), p.clone()] : [p.clone()];
     strokeMesh = new THREE.Mesh(
       new THREE.SphereGeometry(brushRadius()*1.4, 12, 10),
       new THREE.MeshStandardMaterial({ color:currentColor, roughness:0.45, metalness:0.05 })
@@ -2482,6 +2522,30 @@
     drawing = false;
     controls.enabled = true;
     rebuildStroke();
+    if (chainTarget && strokePts.length > 1){
+      // The new line built off an old one: fold it into that stroke.
+      var target = chainTarget, end = chainEnd;
+      chainTarget = null; chainEnd = null;
+      var oldPts = target.userData.points.map(function(q){ return q.slice(); });
+      var add = strokePts.map(function(q){ return [q.x, q.y, q.z]; });
+      var combined = end === 'end' ? oldPts.concat(add.slice(1)) : add.slice().reverse().concat(oldPts.slice(1));
+      var rad2 = target.userData.radius || brushRadius();
+      scene.remove(strokeMesh);
+      strokeMesh.geometry.dispose();
+      strokeMesh = null; strokePts = [];
+      target.userData.points = combined;
+      rebuildStrokeMesh(target, combined, rad2);
+      pushHistory({
+        undo:function(){ target.userData.points = oldPts; rebuildStrokeMesh(target, oldPts, rad2); refreshHelpers(); },
+        redo:function(){ target.userData.points = combined; rebuildStrokeMesh(target, combined, rad2); refreshHelpers(); }
+      });
+      lastTapStrokeMesh = null;
+      refreshHelpers();
+      refreshChrome();
+      scheduleAutosave();
+      return;
+    }
+    chainTarget = null; chainEnd = null;
     var mesh = strokeMesh;
     var pts = strokePts.map(function(p){ return [p.x, p.y, p.z]; });
     var rad = brushRadius();
@@ -2641,7 +2705,7 @@
       }
     }
     if (tool === 'pen'){
-      if (startStroke(e)){ el.setPointerCapture(e.pointerId); penDot.visible = true; }
+      if (startStroke(e)){ try { el.setPointerCapture(e.pointerId); } catch(err){} penDot.visible = true; }
       return;
     }
     var hit = pickObject(e);
@@ -2783,6 +2847,34 @@
   });
   document.getElementById('sel-short').addEventListener('click', function(){
     transformSelected(function(o){ o.scale.y = clampS(o.scale.y * 0.82); });
+  });
+  document.getElementById('sel-mirror').addEventListener('click', function(){
+    if (!selection.length) return;
+    var copies = [];
+    selection.slice().forEach(function(src){
+      var copy = src.clone();
+      copy.traverse(function(n){ if (n.isMesh){ n.castShadow = true; if (n.material && n.material.clone) n.material = n.material.clone(); if (n.geometry && n.geometry.clone) n.geometry = n.geometry.clone(); } });
+      copy.userData = Object.assign({}, src.userData, { id:idSeq++, name:src.userData.name + ' mirrored', locked:false });
+      if (src.userData.kind === 'stroke' && src.userData.points){
+        var mpts = src.userData.points.map(function(q){ return [-q[0], q[1], q[2]]; });
+        copy.userData.points = mpts;
+        rebuildStrokeMesh(copy, mpts, src.userData.radius || brushRadius());
+      } else {
+        copy.position.x = -src.position.x;
+        copy.rotation.y = -src.rotation.y;
+        copy.rotation.z = -src.rotation.z;
+        copy.scale.x = -src.scale.x;
+        if (src.userData.points) copy.userData.points = src.userData.points.map(function(q){ return q.slice(); });
+      }
+      register(copy);
+      copies.push(copy);
+    });
+    pushHistory({
+      undo:function(){ copies.forEach(function(c){ unregister(c); }); },
+      redo:function(){ copies.forEach(function(c){ register(c); }); }
+    });
+    setSelection(copies, copies[copies.length-1]);
+    refreshChrome();
   });
   document.getElementById('sel-delete').addEventListener('click', function(){
     if (selection.length) deleteObjects(selection.slice());
@@ -5701,7 +5793,7 @@
       note.innerHTML = '<b>Plain part.</b> No limbs or skeleton — locomotion is whole-body: bob, sway and travel.';
     }
     if (playBtn){
-      playBtn.textContent = L.playing ? '❚❚ Pause locomotion' : '▶ Play locomotion';
+      setChipLabel(playBtn, L.playing ? 'Pause locomotion' : 'Play locomotion');
       playBtn.setAttribute('aria-pressed', L.playing ? 'true' : 'false');
     }
     document.querySelectorAll('.loco-mode').forEach(function(b){
@@ -6741,7 +6833,7 @@
         var tip = b.querySelector('.tip');
         if (tip) tip.textContent = 'Export selected (.' + exportFormat + ')';
       } else {
-        b.textContent = 'Export selected (.' + exportFormat + ')';
+        setChipLabel(b, 'Export selected (.' + exportFormat + ')');
       }
     });
     var allBtn = document.getElementById('btn-export-scene');
@@ -6873,6 +6965,77 @@
     doExport(items.slice(), safeBaseName(sceneBaseName()));
   });
   refreshExportUI();
+
+  // ---------- Icon spheres with hover labels ----------
+  // Word chips become icon spheres: the icon (or thumbnail, or the
+  // number itself for value chips) sits in the sphere, and the words
+  // ride as a floating label that shows on hover or keyboard focus.
+  function chipIconSVG(label){
+    var l = label.toLowerCase();
+    function p(d){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; }
+    if (/unlock/.test(l)) return p('M7 11V7a5 5 0 0 1 9.9-1M5 11h14v10H5z');
+    if (/lock/.test(l)) return p('M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z');
+    if (/delete|remove|erase/.test(l)) return p('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6');
+    if (/duplicate|copy/.test(l)) return p('M9 9h11v11H9zM5 15V4h11');
+    if (/mirror/.test(l)) return p('M12 3v18M8 7L4 12l4 5M16 7l4 5-4 5');
+    if (/cut/.test(l)) return p('M6 6l12 12M18 6L6 18M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4');
+    if (/export/.test(l)) return p('M12 15V4M7 9l5-5 5 5M5 20h14');
+    if (/import|load/.test(l)) return p('M12 4v11M7 10l5 5 5-5M5 20h14');
+    if (/save/.test(l)) return p('M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6');
+    if (/ground/.test(l)) return p('M12 4v10M7 10l5 5 5-5M4 20h16');
+    if (/height|raise/.test(l)) return p('M12 20V6M6 11l6-6 6 6M4 20h16');
+    if (/lower/.test(l)) return p('M12 4v14M6 13l6 6 6-6');
+    if (/position|set/.test(l)) return p('M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11M12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4');
+    if (/select all/.test(l)) return p('M4 4h16v16H4zM8 12l3 3 5-6');
+    if (/clear/.test(l)) return p('M6 6l12 12M18 6L6 18');
+    if (/pause/.test(l)) return p('M8 5v14M16 5v14');
+    if (/play/.test(l)) return p('M7 5l12 7-12 7z');
+    if (/stop/.test(l)) return p('M7 7h10v10H7z');
+    if (/turn|rotate|face|tilt/.test(l)) return p('M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4');
+    if (/tattoo/.test(l)) return p('M12 21c-4-3-7-6.5-7-10a7 7 0 0 1 14 0c0 3.5-3 7-7 10M12 8v6M9 11h6');
+    if (/release/.test(l)) return p('M5 12h14M13 6l6 6-6 6');
+    if (/keep/.test(l)) return p('M5 12l4 4 10-10');
+    if (/blank/.test(l)) return p('M6 3h9l4 4v14H6z');
+    if (/color/.test(l)) return p('M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-.5-1.5.5-2.5S17 15 19 13.5A9 9 0 0 0 12 3M8 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M13 7a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3');
+    if (/fwd|forward/.test(l)) return p('M12 19V5M6 11l6-6 6 6');
+    if (/back/.test(l)) return p('M12 5v14M6 13l6 6 6-6');
+    if (/left/.test(l)) return p('M19 12H5M11 6l-6 6 6 6');
+    if (/right/.test(l)) return p('M5 12h14M13 6l6 6-6 6');
+    if (/add/.test(l)) return p('M12 5v14M5 12h14');
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>';
+  }
+  function setChipLabel(btn, text){
+    if (btn._chipLabel){ btn._chipLabel.textContent = text; btn.setAttribute('aria-label', text); }
+    else btn.textContent = text;
+  }
+  function iconifyChips(){
+    document.querySelectorAll('.chip, .wide-btn').forEach(function(btn){
+      if (btn._iconified) return;
+      btn._iconified = true;
+      var label = (btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim();
+      var isNum = /^[0-9.]+$/.test(label);
+      var fmt = btn.dataset ? btn.dataset.fmt : null;
+      var svg = btn.querySelector('svg');
+      var ico = document.createElement('span');
+      ico.className = 'chip-ico';
+      if (fmt){ ico.innerHTML = '<span class="chip-num">.' + fmt + '</span>'; label = 'Export format .' + fmt; }
+      else if (isNum){
+        ico.innerHTML = '<span class="chip-num">' + label + '</span>';
+        label = (btn.dataset.h ? 'Height ' : 'Step size ') + label;
+      }
+      else if (svg){ ico.appendChild(svg); }
+      else ico.innerHTML = chipIconSVG(label);
+      var lab = document.createElement('span');
+      lab.className = 'chip-label';
+      lab.textContent = label;
+      btn.innerHTML = '';
+      btn.appendChild(ico);
+      btn.appendChild(lab);
+      btn._chipLabel = lab;
+      btn.setAttribute('aria-label', label);
+    });
+  }
+  iconifyChips();
 
   // ---------- Lock wiring (Selected tray) ----------
   document.getElementById('lock-toggle').addEventListener('click', function(){

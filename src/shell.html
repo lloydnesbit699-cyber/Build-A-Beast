@@ -579,19 +579,30 @@
   .rig-note b{color:var(--accent)}
 
   /* ---------- All-spheres tools: tray actions are spheres too ---------- */
+  .chip, .wide-btn{position:relative; justify-content:center}
+  .chip .chip-ico{display:inline-flex; align-items:center; justify-content:center; pointer-events:none}
+  .chip .chip-ico svg{width:24px; height:24px}
+  .chip .chip-num{font-size:15px; font-weight:800; font-variant-numeric:tabular-nums}
+  .chip .chip-label{
+    position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%) translateY(3px);
+    background:rgba(16,17,22,.92); border:1px solid var(--line); color:var(--text);
+    font-size:12px; font-weight:700; padding:5px 12px; border-radius:999px; white-space:nowrap;
+    opacity:0; pointer-events:none; transition:opacity .15s ease, transform .15s ease; z-index:40;
+  }
+  .chip:hover .chip-label, .chip:focus-visible .chip-label{opacity:1; transform:translateX(-50%) translateY(0)}
   .tray .chip, .tray .wide-btn{
-    width:80px; height:80px; min-width:80px; min-height:80px; border-radius:50%;
+    width:64px; height:64px; min-width:64px; min-height:64px; border-radius:50%;
     padding:9px; font-size:10.5px; line-height:1.15; text-align:center;
     justify-content:center; white-space:normal; overflow:hidden;
     background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.92), rgba(56,64,88,.85) 70%);
     border:2px solid rgba(255,255,255,.14);
     box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35);
   }
-  .tray .chip svg{width:16px; height:16px; flex:none}
+  .tray .chip svg{width:24px; height:24px; flex:none}
   .tray .chip[aria-pressed="true"]{background:radial-gradient(circle at 32% 26%, #ffd98a, var(--accent) 72%); color:var(--accent-ink); border-color:var(--accent)}
   .tray .chip.danger{border-color:rgba(255,120,120,.55)}
   .tray .row{gap:10px 8px; align-items:flex-start}
-  .rail{background:rgba(84,92,114,.38)}
+  .rail{background:none}
   .rail .sphere{filter:brightness(1.25)}
 
   /* Around bar retired: Walk mobility covers getting round the build */
@@ -1068,6 +1079,7 @@
     </div>
     <div class="row">
       <button class="chip" id="sel-dupe">Duplicate</button>
+      <button class="chip" id="sel-mirror">Mirror part</button>
       <button class="chip danger" id="sel-delete">Delete</button>
     </div>
     <div class="row">
