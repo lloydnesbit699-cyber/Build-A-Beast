@@ -173,7 +173,7 @@
      tray is open, so you can always see which sphere a tray grew from. */
   .tray{
     position:absolute; top:50%; z-index:29;
-    background:radial-gradient(ellipse 120% 105% at 50% 42%, rgba(18,20,28,.52), rgba(18,20,28,.18) 62%, transparent 78%);
+    background:none;
     border:none; border-radius:46% 54% 52% 48% / 44% 47% 53% 56%;
     box-shadow:none;
     padding:10px 12px; width:max-content;
@@ -192,6 +192,29 @@
   .tray.from-right.open{transform:translate(0,-50%) scale(1); border-radius:46% 54% 52% 48% / 44% 47% 53% 56%}
   .tray.open{opacity:1; pointer-events:auto}
   #tray-selected{width:min(430px, calc(100vw - 86px))}
+  #tray-help{width:min(460px, calc(100vw - 86px)); border-radius:60px; padding:16px 32px 22px}
+  .help-entry{display:flex; gap:9px; align-items:flex-start; text-align:left; margin:7px 6px}
+  .help-dot{width:10px; height:10px; border-radius:50%; flex:none; margin-top:5px; background:radial-gradient(circle at 32% 26%, rgba(242,179,61,.95), rgba(140,96,22,.9) 75%)}
+  .help-txt{font-size:12.5px; line-height:1.45; color:var(--muted)}
+  .help-txt b{color:var(--text)}
+  #hint-bubble{
+    position:absolute; left:50%; bottom:calc(86px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+    z-index:63; display:none; max-width:min(560px, calc(100vw - 32px)); text-align:center;
+    background:rgba(16,17,22,.9); border:1px solid rgba(242,179,61,.55); color:var(--text);
+    font-size:13px; font-weight:700; padding:8px 16px; border-radius:999px; pointer-events:none;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow:0 8px 22px rgba(0,0,0,.4);
+  }
+  #hint-bubble.show{display:block}
+  #tour-box{
+    position:absolute; left:50%; bottom:calc(86px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+    z-index:64; display:none; max-width:min(560px, calc(100vw - 32px)); text-align:center;
+    background:rgba(16,17,22,.92); border:1px solid rgba(242,179,61,.65); color:var(--text);
+    font-size:13.5px; font-weight:700; padding:10px 16px; border-radius:999px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow:0 8px 22px rgba(0,0,0,.4);
+  }
+  #tour-box.show{display:block}
+  #tour-box .row{margin-top:7px}
+  .tour-hot{animation:spherePulse 1.2s ease-in-out infinite; outline:2px solid rgba(242,179,61,.85); outline-offset:3px}
   /* The five petal spheres under every tray title (injected by script). */
   .bloom-dots{display:flex; gap:7px; justify-content:center; align-items:center; margin:-2px 0 9px; height:12px}
   .bloom-dots span{
@@ -668,12 +691,12 @@
           <span class="orb-label">Erase</span><span class="tip">Erase — tap a part to remove it</span>
         </button>
       </div>
-      <p class="counts" style="margin-top:4px">Cut 3D works on shapes, objects, mannequins, creatures and imports alike: pick the part (or just draw across it), drag the exact curved path you mean — a loop cuts a piece out, a line right across splits it in two. No boxes, no straightening: the cut follows your finger and lands when it lifts. Both pieces stay in the scene — select them, move them, delete one, or Undo to put the part back together whole.</p>
+      
     </section>
-    <p class="counts" style="margin-top:6px">Double-tap the canvas to toggle Move ⇄ Drawing (3D Pen) — a label at the top confirms which mode you landed in. From Orbit or Erase, a double-tap lands on Move first.</p>
-    <p class="counts" style="margin-top:2px">Getting around: the Around / Other side bar under the scene works in every tool — tap for a step, hold to keep walking, Other side takes you straight round the back. In Walk, drag looks around and the W A S D keys walk you through the scene (Shift = faster); Q / E step you around, and with nothing selected the arrow keys walk too.</p>
-    <p class="counts" style="margin-top:2px">Multi-select: tap parts to add · Desktop: Ctrl/⌘+click adds parts in any tool · Shift+click adds parts outside Move (in Move, Shift+drag is the slow fine drag) · Ctrl+A selects all</p>
-    <p class="counts" style="margin-top:2px">Precision: pick a part, then nudge it with the arrow keys — step sizes, a nudge pad, and exact X / Z live in the Selected sphere.</p>
+    
+    
+    
+    
   </div>
 
   <div class="tray from-left" id="tray-color" role="group" aria-label="Colors">
@@ -739,7 +762,7 @@
       <button class="chip" id="btn-set-hex">Set color</button>
     </div>
     </section>
-    <p class="counts" id="color-status" style="margin-top:8px">Four sets above, plus the rainbow circle in Bright — the color wheel, any color you want. You can also type a hex code and tap Set color. Picking a color recolors the selected part and sets the pen and new shapes to it.</p>
+    <p class="counts" id="color-status" style="margin-top:8px">Pick a color.</p>
   </div>
 
   <div class="tray from-left" id="tray-pen" role="group" aria-label="Pen settings">
@@ -813,10 +836,10 @@
       </button>
     </div>
     </section>
-    <p class="counts" style="margin-top:6px">Pick one or several model files at once — .glb, .gltf, .obj, .stl, or .ply (include the .mtl beside an .obj and its colors come with it) — each comes in as its own movable part.</p>
+    
     <section class="subcat">
     <p class="subcat-title">Locomotion — imports can walk</p>
-    <p class="counts" style="margin-top:0">Every import gets locomotion: select it and open the <b>Selected</b> sphere → <b>Motion</b>. A <b>rigged</b> .glb/.gltf (one that carries a skeleton and animation clips) plays its own clips with its own bones. An <b>unrigged</b> file (.obj, .stl, .ply, or a .glb with no skeleton/clips) has nothing to bend, so it walks whole-body instead — bob, sway and travel — and the Motion section says plainly which kind you have. Built-in mannequins walk too: their arms and legs are separate pieces, so the walk swings them as it goes.</p>
+    
     </section>
   </div>
 
@@ -831,7 +854,7 @@
       </button>
     </div>
     </section>
-    <p class="counts" style="margin-top:6px; max-width:340px">Flag Canvas stays its own tool — Mesh Maker only takes its files. Bring in its export (.json), a model file (.glb, .gltf, .obj, .stl, .ply), or the flag's image: it lands as a part you can move, resize, rotate, save, and export.</p>
+    
   </div>
 
   <div class="tray from-right" id="tray-tattesh" role="group" aria-label="Tattesh — by file">
@@ -857,7 +880,7 @@
       <input type="range" id="tattesh-bg-tol" min="10" max="160" value="70" />
       <span class="val" id="tattesh-bg-tol-val">70</span>
     </div>
-    <p class="counts" style="margin-top:2px">BG cut = how hard Remove background bites into the corner colour. The Studio is the full Tattesh bench, built in: cut along your finger's route (loop or line, on finger lift) or with a shape — rectangle, circle, triangle, diamond, star — plus draw, erase, lettering, ink looks, and a tray to park cut pieces in.</p>
+    
     </section>
     <section class="subcat">
     <p class="subcat-title">Bring in</p>
@@ -877,7 +900,7 @@
       </button>
     </div>
     </section>
-    <p class="counts" style="margin-top:6px; max-width:340px">The Tattesh bench lives here now — the Studio cuts, cleans, and wraps tattoo art without leaving Mesh Maker. Files still travel both ways too: bring in a full-body tattoo set (.json) and each tattoo lands on the part it was made for; send the scene out and Tattesh picks the parts and tattoos back up.</p>
+    
     <p class="counts" id="tattesh-status" style="margin-top:2px"></p>
   </div>
 
@@ -899,7 +922,7 @@
       <label for="scene-name">File name</label>
       <input class="file-name-input" id="scene-name" type="text" value="mesh-maker-scene.json" spellcheck="false" autocomplete="off" aria-label="Scene file name — Save uses this name" />
     </div>
-    <p class="counts" id="scene-name-status" style="margin-top:4px">New scene — Save will use this name. Loading a file fills it in for you.</p>
+    <p class="counts" id="scene-name-status" style="margin-top:4px">Save will use this name.</p>
     </section>
     <section class="subcat">
     <p class="subcat-title">Autosave</p>
@@ -921,7 +944,7 @@
         <span class="orb-label">Clear</span><span class="tip">Forget the autosaved scene</span>
       </button>
     </div>
-    <p class="counts" id="autosave-status" style="margin-top:4px">Autosave is on — your scene is kept in this browser as you work, and comes back on its own if the page closes or reloads. Save .json above still downloads a file you can keep anywhere.</p>
+    <p class="counts" id="autosave-status" style="margin-top:4px">Autosave is on.</p>
     </section>
     <section class="subcat">
     <p class="subcat-title">Export — all formats</p>
@@ -945,7 +968,7 @@
     </div>
     <p class="counts" id="io-status" style="margin-top:4px"></p>
     </section>
-    <p class="counts" style="margin-top:6px; max-width:340px">Load / Import takes a Mesh Maker scene (.json), a model (.glb, .gltf, .obj, .stl, or .ply — include the .mtl beside an .obj and its colors come with it), a Flag Canvas export, or a Tattesh file, and brings each one in the right way. Save .json keeps the whole scene — every shape, stroke, mannequin, tattoo, and lock — under the file name above; loading a scene fills that name in, so saving it again needs no retyping. Export writes the selected part or the whole scene in the format picked above (.obj also downloads its .mtl materials file). A model exported again in the format it came in goes back out as its original file, untouched.</p>
+    
     <div class="counts" id="counts">0 objects</div>
   </div>
 
@@ -971,7 +994,7 @@
       <button class="chip" id="lock-all">Lock all parts</button>
       <button class="chip" id="unlock-all">Unlock all</button>
     </div>
-    <p class="counts" id="lock-status" style="margin-top:2px">A locked part stays put: it can't be dragged, nudged, resized, turned, recolored, erased, or deleted until you unlock it. You can still select it, duplicate it, and export it. Press L to lock or unlock the selection.</p>
+    <p class="counts" id="lock-status" style="margin-top:2px">Lock keeps a part put. Press L.</p>
     </section>
     <section class="subcat">
     <p class="subcat-title">Height</p>
@@ -996,7 +1019,7 @@
       <button class="chip" data-h="50">50</button>
       <button class="chip" data-h="100">100</button>
     </div>
-    <p class="counts" style="margin-top:2px">Heights run 0–100 now — slide, tap a preset, or type any height up to 100 and tap Set height.</p>
+    
     </section>
     <section class="subcat">
     <p class="subcat-title">Precision move — touchpad &amp; arrow keys</p>
@@ -1025,7 +1048,7 @@
       <button class="chip" id="nudge-right" aria-label="Nudge right">Right →</button>
       <button class="chip" id="nudge-down" aria-label="Nudge down by one step">Lower</button>
     </div>
-    <p class="counts" style="margin-top:2px">Arrow keys nudge by the step (<span id="nudge-step-val">0.05</span>), in the direction you're facing — left is always screen-left. Shift+Arrow = extra fine (÷5) · Alt+Arrow = bigger (×5) · Page Up / Page Down raise &amp; lower. Hold Shift while dragging for a slow, fine drag.</p>
+    
     <div class="row">
       <button class="chip" id="sel-up">↑ Raise</button>
       <button class="chip" id="sel-down">↓ Lower</button>
@@ -1063,7 +1086,7 @@
       <button class="chip" data-rot="z:15">Lean right 15°</button>
       <button class="chip" id="sel-rot-reset">Straighten (0°)</button>
     </div>
-    <p class="counts" style="margin-top:2px">Turn = spin in place · Tilt = forward/back · Lean = side to side. Applies to every selected part.</p>
+    
     </section>
     <section class="subcat">
     <p class="subcat-title">Resize &amp; copy</p>
@@ -1113,21 +1136,21 @@
       <input type="range" id="loco-speed" min="25" max="250" value="100" />
       <span class="val" id="loco-speed-val">1.0×</span>
     </div>
-    <p class="counts" id="loco-status" style="margin-top:2px">Locomotion plays in the scene and saves with the part — reopen the scene and a walking part is still set to walk. Dragging a part while it walks is fine: it keeps walking from where you put it.</p>
+    <p class="counts" id="loco-status" style="margin-top:2px">Motion saves with the part.</p>
     </section>
     <section class="subcat" id="subcat-cut3d">
     <p class="subcat-title">Cut — split this part in two</p>
-    <p class="counts" style="margin-top:0">Works on objects and creatures alike — shapes, mannequins, imports, strokes. Draw the exact curve you mean across the selected part: a loop cuts that piece out, a line right across splits it in two. The cut follows your finger exactly — no boxes, no straightening — and lands when your finger lifts.</p>
+    
     <div class="row">
       <button class="chip" id="sel-cut-start">✂ Cut selected — draw the path</button>
       <button class="chip" id="sel-cut-join">Put back together (undo cut)</button>
     </div>
-    <p class="counts" id="cut-status" style="margin-top:2px">Both cut pieces stay in the scene as their own parts: select them, move them apart, recolor or delete one — or put the part back together whole with Undo. A cut creature or rigged import becomes still pieces: the skeleton and clips stay with the uncut original, so Undo is the way back to a walking version.</p>
+    <p class="counts" id="cut-status" style="margin-top:2px">Cut pieces stay as their own parts.</p>
     </section>
     <section class="subcat" id="subcat-tattoo">
     <p class="subcat-title" id="subcat-tattoo-title">Tattoo — Tattesh, by file</p>
     <div id="tattoo-focus-note" hidden>
-      <p class="counts" style="margin:0 0 6px">Tattoo focus is on: every other part is ghosted back and locked out — it can't be picked, dragged, or erased — until you reselect from the HUD. The tools in this section are the tattoo workflow, in order: open the Studio, add the art, clean its background, wrap it, send it out.</p>
+      
       <div class="row">
         <button class="chip" id="sel-tattoo-release">Release lock-out — work on everything</button>
       </div>
@@ -1154,7 +1177,7 @@
         <button id="sel-save-part" class="wide-btn" type="button">Save part<span class="tip">Save the selected part as a .json part file</span></button>
       <button class="chip" id="sel-export-tattoos-tattesh">Export its tattoos to Tattesh (.json)</button>
     </div>
-    <p class="counts" style="margin-top:2px">By file only: import puts a Tattesh full-body set or wrap on this part; export sends the part and its tattoos back to Tattesh. Tattoos and wraps save, load, and export (.glb) with the part.</p>
+    
     <p class="counts" id="sel-tattesh-status" style="margin-top:2px"></p>
     </section>
   </div>
@@ -1187,7 +1210,7 @@
         <span class="orb-label">Step back</span><span class="tip">Step back — walk away from where you're looking</span>
       </button>
     </div>
-    <p class="counts" style="margin-top:2px">The same Around / Other side bar sits under the scene in every tool, so you never have to open this tray just to get round the back. Keys: W A S D walk, Q / E step around, arrow keys walk when nothing is selected.</p>
+    
     </section>
     <section class="subcat">
     <p class="subcat-title">Camera &amp; grid</p>
@@ -1215,7 +1238,63 @@
       </button>
     </div>
     </section>
-    <p class="counts" style="margin-top:6px">Save, load &amp; export live in the Files sphere · Tattesh lives in its own sphere · Rails in the way? Tap Hide HUD at the bottom (or press H) to clear them, and leave them alone a few seconds and they fade back on their own · Tray covering your build? It now slides the build into the clear while it's open — and Peek at build (bottom, or press P) ghosts the tray away without closing it · The Around bar under the scene stays up even with the HUD hidden, so you can always walk round the back</p>
+    
+  </div>
+
+
+  <div class="tray from-right" id="tray-help" role="group" aria-label="Help">
+    <p class="tray-title">Help</p>
+    <section class="subcat">
+      <p class="subcat-title">Start here</p>
+      <div class="row">
+        <button class="chip" id="btn-tour">Start tour</button>
+        <button class="chip" id="btn-hints" aria-pressed="false">Hints</button>
+      </div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tour</b> walks the spheres one by one. <b>Hints</b> shows a one-line reminder for the tool or icon you touch.</span></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Spheres &amp; tools</p>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Undo / Redo</b> step back or forward through your changes.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tools</b> — Orbit looks around; Walk moves you through the scene (W A S D, Q / E step around); Move drags parts (Shift-drag is slow and fine); Multi adds parts by tapping; 3D Pen draws lines in space; Cut 3D splits a part along your exact curve when your finger lifts; Erase removes a tapped part. Double-tap the canvas to toggle Move and Drawing.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Color</b> recolors the selected part and sets the pen and new shapes. The rainbow circle is the color wheel; a hex code can be typed exactly.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Pen</b> sets line thickness and draw height. Air plane draws facing you instead of on the ground plane. Lines connect where they touch — at an end, a crossing, or into the middle of another line.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Shapes</b> adds a basic part at the placement height.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Mannequins</b> adds pose figures, or brings in your own model files as movable parts.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Flag Canvas</b> brings in a flag export, a model, or the flag image as a part.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tattesh</b> is the tattoo bench: bring art in, clean it, wrap it on a part, or send parts and tattoos out by file.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Files</b> saves and loads scenes, imports models, and exports parts or the whole scene.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Selected</b> appears when a part is picked: move, nudge, height, turn, resize, copy, part editing, Motion, tattoos, lock, and delete live there.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>View</b> resets the camera, flips to the other side, toggles the grid, and clears the scene. Around / Other side under the scene circles the build in every tool. Hide HUD clears the rails; Peek ghosts an open cluster so you can see behind it.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Map</b> sculpts terrain, water, trees, and rocks. <b>Library</b> adds core tiles, textures, and creature frames to the scene.</span></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Selected part actions</p>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Repair part</b> welds cracks, drops broken triangles, and fixes shading. <b>Smooth part</b> softens rough geometry or a pen line. <b>Mirror part</b> makes a mirrored twin across the centerline. <b>Symmetrize</b> joins a part and its mirrored twin into one part. <b>Separate lines</b> splits a connected pen part back into single lines so they can be spread apart.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Cut selected</b> arms Cut 3D on the picked part; <b>Put back together</b> undoes the cut right after it. A cut rigged part becomes still pieces — Undo brings the walking original back.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Motion</b> plays a rigged model's own clips, or gives an unrigged part whole-body walk, fly, or swim motion. Motion saves with the part.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Lock</b> keeps a part put — no drag, nudge, resize, turn, recolor, erase, or delete until unlocked. Selecting, duplicating, and exporting still work. Press L to lock or unlock.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Precision</b> — arrow keys nudge by the step, Shift+Arrow is extra fine, Alt+Arrow is bigger, Page Up / Down raise and lower, and exact X / Z can be typed.</span></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Files you can import</p>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.glb / .gltf</b> — full 3D models with materials; rigged ones can carry bones and animation clips for Motion.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.obj + .mtl</b> — classic model plus its materials file; include the .mtl beside the .obj and its colors come with it.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.stl / .ply / .off</b> — plain mesh geometry, good for sculpted or scanned parts.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.dae / .amf / .x3d / .wrl</b> — older and exchange model formats, brought in as movable parts.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.xyz / .pts / .pcd</b> — point clouds; they land as point parts you can place and build around.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.json</b> — a saved Build-A-Beast scene, a saved part, a Flag Canvas export, or a Tattesh file; each is recognised and brought in the right way.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Images</b> — tattoo art and flag images come in through their own spheres and land on parts.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Exports</b> — .glb and .gltf for full models, .obj with .mtl, .stl and .ply for plain meshes, scene and part .json for Build-A-Beast itself, and .bab below.</span></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">The .bab format</p>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>.bab</b> is Build-A-Beast's own package: a plain ZIP holding <b>beast.glb</b> — the beast as a standard model any glTF tool can import — plus <b>beast.json</b>, the build sheet naming every part, its kind, color, place, motion, and tattoos. Build-A-Beast reads the build sheet back on import; other tools can simply unzip it and take the .glb.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt">The build sheet is where the format can grow — provenance, traits, and beast data can be added there while the model inside stays standard, so a .bab made today keeps opening in ordinary 3D tools.</span></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">What's new</p>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt">Repair part, Smooth part, and Symmetrize joined Mirror part. Pen lines now connect wherever they touch and can be separated again. Icon spheres carry hover labels, and the long explanations live here in Help.</span></div>
+    </section>
   </div>
 
   <!-- Sphere rails: Create & Edit down the left edge, Scene & Parts down the right -->
@@ -1272,6 +1351,10 @@
       <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       <span class="tip">View</span>
     </button>
+    <button class="sphere" data-tray="tray-help" aria-label="Help" title="Help">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.7.3-.9.8-.9 1.7"/><circle cx="12" cy="17.5" r=".6" fill="currentColor"/></svg>
+      <span class="tip">Help</span>
+    </button>
   </nav>
 
   <div id="walk-bar" role="group" aria-label="Walk around the scene">
@@ -1293,6 +1376,16 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
     <span id="hud-toggle-label">Hide HUD</span>
   </button>
+
+  <div id="hint-bubble" role="status" aria-live="polite"></div>
+  <div id="tour-box" role="dialog" aria-label="Guided tour">
+    <span id="tour-text"></span>
+    <div class="row">
+      <button class="chip" id="tour-back">Back</button>
+      <button class="chip" id="tour-next">Next</button>
+      <button class="chip" id="tour-done">Done</button>
+    </div>
+  </div>
 
   <button id="peek-toggle" aria-pressed="false" aria-label="Peek at build" title="Peek — ghost the open tray so you can see the parts and shapes behind it (P)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>

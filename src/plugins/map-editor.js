@@ -3,8 +3,8 @@
     var mapBtn=document.createElement('button'); mapBtn.type='button'; mapBtn.textContent='Map';
     mapBtn.style.cssText='position:fixed;left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));z-index:70;min-height:44px;padding:7px 15px;border-radius:999px;background:rgba(16,17,22,.78);border:1px solid rgba(255,255,255,.16);color:#f2f0e9;font:700 12.5px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px)';
     var panel=document.createElement('section'); panel.setAttribute('aria-label','Map editor');
-    panel.style.cssText='position:fixed;left:10px;bottom:calc(64px + env(safe-area-inset-bottom));width:min(360px,calc(100vw - 20px));z-index:71;display:none;background:rgba(18,20,28,.94);border:1px solid rgba(255,255,255,.16);border-radius:22px;color:#f2f0e9;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:12px';
-    panel.innerHTML='<h2 style="font-size:15px;margin:0 0 8px">Map Editor</h2><div style="display:flex;flex-wrap:wrap;gap:7px"></div><p style="color:#b9bdc9;font-size:11.5px;margin:9px 0 0">Terrain, water, trees, and rocks only — no creatures.</p>';
+    panel.style.cssText='position:fixed;left:10px;bottom:calc(64px + env(safe-area-inset-bottom));width:min(360px,calc(100vw - 20px));z-index:71;display:none;background:none;border:none;color:#f2f0e9;padding:4px';
+    panel.innerHTML='<h2 style="font-size:12px;margin:0 auto 8px;width:fit-content;padding:5px 16px;border-radius:999px;background:rgba(242,179,61,.13);color:#f2b33d;text-transform:uppercase;letter-spacing:.06em">Map</h2><div style="display:flex;flex-wrap:wrap;gap:7px"></div><p style="color:#b9bdc9;font-size:11.5px;margin:9px 0 0">Terrain, water, trees, and rocks only — no creatures.</p>';
     document.body.appendChild(mapBtn); document.body.appendChild(panel);
     var row=panel.querySelector('div');
     function mk(label, fn){ var b=document.createElement('button'); b.type='button'; b.textContent=label; b.style.cssText='border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#f2f0e9;border-radius:999px;padding:8px 11px;font:700 12px system-ui,sans-serif;cursor:pointer'; b.addEventListener('click', fn); row.appendChild(b); return b; }
@@ -32,7 +32,7 @@
     mk('Scatter Rocks', function(){ scatter('rock',10); });
     mk('Living World', livingWorld);
 
-    var status=document.createElement('p'); status.style.cssText='color:#f2f0e9;font-size:12px;margin:9px 0 0'; status.textContent='Map selection: all layers visible.'; panel.appendChild(status);
+    var status=document.createElement('p'); status.style.cssText='color:#f2f0e9;font-size:12px;margin:9px auto 0;width:fit-content;padding:6px 14px;border-radius:999px;background:rgba(16,17,22,.85);text-align:center'; status.textContent='Map selection: all layers visible.'; panel.appendChild(status);
     function catOf(o){ if(!o||!o.userData) return 'other'; if(o.userData.kind==='terrain') return 'terrain'; if(o.userData.kind==='water') return 'water'; if(o.userData.kind==='tree'||o.userData.kind==='rock') return 'objects'; return 'other'; }
     function mapItems(){ return items.filter(function(o){ return ['terrain','water','objects'].indexOf(catOf(o))>-1; }); }
     function counts(){ var c={terrain:0,water:0,objects:0}; mapItems().forEach(function(o){ c[catOf(o)]++; }); return c; }

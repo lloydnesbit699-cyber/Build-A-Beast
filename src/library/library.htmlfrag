@@ -1,16 +1,16 @@
 <style>
 #bab-library-btn{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));z-index:70;min-height:44px;padding:7px 15px;border-radius:999px;background:rgba(16,17,22,.78);border:1px solid rgba(255,255,255,.16);color:#f2f0e9;font:700 12.5px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px)}
-#bab-library{position:fixed;inset:auto 10px calc(64px + env(safe-area-inset-bottom)) auto;width:min(430px,calc(100vw - 20px));max-height:min(70vh,640px);z-index:71;display:none;flex-direction:column;background:rgba(18,20,28,.94);border:1px solid rgba(255,255,255,.16);border-radius:22px;color:#f2f0e9;box-shadow:0 16px 40px rgba(0,0,0,.45);overflow:hidden}
+#bab-library{position:fixed;inset:auto 10px calc(64px + env(safe-area-inset-bottom)) auto;width:min(430px,calc(100vw - 20px));max-height:min(70vh,640px);z-index:71;display:none;flex-direction:column;background:none;border:none;color:#f2f0e9;overflow:hidden}
 #bab-library.open{display:flex}
 #bab-library header{display:flex;gap:8px;align-items:center;padding:12px}
-#bab-library h2{font-size:15px;margin:0;flex:1}
+#bab-library h2{font-size:12px;margin:0;padding:5px 16px;border-radius:999px;background:rgba(242,179,61,.13);color:#f2b33d;text-transform:uppercase;letter-spacing:.06em}
 #bab-library input{flex:1;min-width:0;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#f2f0e9;padding:8px 11px}
 #bab-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px;overflow:auto;padding:0 12px 12px}
-.bab-asset{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#f2f0e9;border-radius:14px;padding:7px;cursor:pointer;text-align:center}
+.bab-asset{border:1px solid rgba(255,255,255,.14);background:rgba(16,17,22,.72);color:#f2f0e9;border-radius:999px;padding:10px 7px;cursor:pointer;text-align:center}
 .bab-asset img{width:52px;height:52px;object-fit:contain;image-rendering:pixelated;display:block;margin:0 auto 5px}
 .bab-asset span{display:block;font-size:10.5px;font-weight:700;line-height:1.15}
 .bab-asset small{display:block;color:#b9bdc9;font-size:9.5px;margin-top:2px}
-#bab-library-status{padding:0 12px 10px;color:#b9bdc9;font-size:11.5px}
+#bab-library-status{margin:0 auto 8px;width:fit-content;padding:6px 14px;border-radius:999px;background:rgba(16,17,22,.85);color:#f2f0e9;font-size:11.5px;text-align:center}
 </style>
 <button id="bab-library-btn" type="button">Library</button>
 <section id="bab-library" aria-label="Build-A-Beast core library">

@@ -263,6 +263,96 @@
     else tray.insertBefore(dots, tray.firstChild);
   });
 
+  // ---------- Help: hints + guided tour ----------
+  var hintsOn = false;
+  try { hintsOn = localStorage.getItem('bab-hints') === '1'; } catch(e){}
+  var hintBubble = document.getElementById('hint-bubble');
+  var hintsBtn = document.getElementById('btn-hints');
+  var TOOL_HINTS = {
+    orbit:'Orbit — drag to look around. Tap a part to select it.',
+    walk:'Walk — drag to look, W A S D to move through the scene.',
+    move:'Move — drag parts. Shift-drag is slow and fine.',
+    pen:'3D Pen — draw lines. Lines connect where they touch.',
+    cut:'Cut 3D — draw your exact curve across a part; it splits when your finger lifts.',
+    erase:'Erase — tap a part to remove it.'
+  };
+  function showHint(text){
+    if (!hintBubble) return;
+    if (!hintsOn || !text){ hintBubble.classList.remove('show'); return; }
+    hintBubble.textContent = text;
+    hintBubble.classList.add('show');
+  }
+  function defaultHint(){
+    showHint(TOOL_HINTS[tool] || 'Tap a sphere to open its tools. Help explains every icon.');
+  }
+  function syncHintsBtn(){
+    if (hintsBtn) hintsBtn.setAttribute('aria-pressed', hintsOn ? 'true' : 'false');
+    if (hintsOn) defaultHint(); else showHint('');
+  }
+  if (hintsBtn) hintsBtn.addEventListener('click', function(){
+    hintsOn = !hintsOn;
+    try { localStorage.setItem('bab-hints', hintsOn ? '1' : '0'); } catch(e){}
+    syncHintsBtn();
+  });
+  function hintFromEvent(e){
+    if (!hintsOn) return;
+    var el = e.target && e.target.closest ? e.target.closest('button, .swatch, input, select, label') : null;
+    if (!el){ defaultHint(); return; }
+    var tip = el.querySelector ? el.querySelector('.tip') : null;
+    var text = (tip && tip.textContent.trim()) || el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent.trim();
+    showHint(text);
+  }
+  document.addEventListener('mouseover', hintFromEvent);
+  document.addEventListener('focusin', hintFromEvent);
+  document.addEventListener('click', function(){ if (hintsOn) setTimeout(defaultHint, 60); });
+  syncHintsBtn();
+
+  var tourBox = document.getElementById('tour-box');
+  var tourText = document.getElementById('tour-text');
+  var tourIdx = -1;
+  var TOUR_STEPS = [
+    { sel:'[data-tray="tray-tools"]', text:'Tools — Orbit, Walk, Move, Multi, 3D Pen, Cut 3D, and Erase live here.' },
+    { sel:'[data-tray="tray-pen"]', text:'Pen — line thickness, draw height, and the Air plane for drawing facing you.' },
+    { sel:'[data-tray="tray-shapes"]', text:'Shapes — add a basic part at the placement height.' },
+    { sel:'[data-tray="tray-color"]', text:'Color — recolor the selected part and set the pen and new shapes.' },
+    { sel:'[data-tray="tray-files"]', text:'Files — save, load, import models, and export. Help lists every file type.' },
+    { sel:'#sphere-selected', fallback:'[data-tray="tray-files"]', text:'Selected — appears when a part is picked. Move, part editing, Motion, tattoos, and lock live there.' },
+    { sel:'[data-tray="tray-view"]', text:'View — reset the camera, flip to the other side, grid, and clear scene.' },
+    { sel:'[data-tray="tray-help"]', text:'Help — every icon, file type, the .bab format, and what is new, all in one place.' }
+  ];
+  function tourTarget(step){
+    var el = document.querySelector(step.sel);
+    if (el && !el.classList.contains('hidden') && el.offsetParent !== null) return el;
+    return step.fallback ? document.querySelector(step.fallback) : el;
+  }
+  function showTourStep(){
+    document.querySelectorAll('.tour-hot').forEach(function(el){ el.classList.remove('tour-hot'); });
+    if (tourIdx < 0 || tourIdx >= TOUR_STEPS.length){ stopTour(); return; }
+    var step = TOUR_STEPS[tourIdx];
+    var el = tourTarget(step);
+    if (el) el.classList.add('tour-hot');
+    if (tourText) tourText.textContent = 'Tour ' + (tourIdx + 1) + ' of ' + TOUR_STEPS.length + ' — ' + step.text;
+    if (tourBox) tourBox.classList.add('show');
+    var back = document.getElementById('tour-back');
+    if (back) back.disabled = tourIdx === 0;
+    var next = document.getElementById('tour-next');
+    if (next) next.textContent = tourIdx === TOUR_STEPS.length - 1 ? 'Finish' : 'Next';
+  }
+  function startTour(){ closeTrays(); tourIdx = 0; showTourStep(); }
+  function stopTour(){
+    tourIdx = -1;
+    document.querySelectorAll('.tour-hot').forEach(function(el){ el.classList.remove('tour-hot'); });
+    if (tourBox) tourBox.classList.remove('show');
+  }
+  var tourBtn = document.getElementById('btn-tour');
+  if (tourBtn) tourBtn.addEventListener('click', startTour);
+  var tourBack = document.getElementById('tour-back');
+  if (tourBack) tourBack.addEventListener('click', function(){ if (tourIdx > 0){ tourIdx--; showTourStep(); } });
+  var tourNext = document.getElementById('tour-next');
+  if (tourNext) tourNext.addEventListener('click', function(){ tourIdx++; showTourStep(); });
+  var tourDone = document.getElementById('tour-done');
+  if (tourDone) tourDone.addEventListener('click', stopTour);
+
   // ---------- HUD clear-view (hide / auto-fade) ----------
   // Deliberate only: the Hide HUD pill slides the rails away and the
   // H key does the same, while the double-tap guards above still stop
@@ -6058,6 +6148,8 @@
     if (/repair/.test(l)) return p('M14 7a4 4 0 0 1 5.6-3.6L16 7l1 3 3.6-1A4 4 0 0 1 17 14l-7.5 7.5a2.1 2.1 0 0 1-3-3L14 11');
     if (/smooth/.test(l)) return p('M3 14c3-6 6-6 9 0s6 6 9 0M3 19c3-6 6-6 9 0s6 6 9 0');
     if (/separate/.test(l)) return p('M12 3v18M8 8H4M8 16H4M16 8h4M16 16h4');
+    if (/tour/.test(l)) return p('M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11ZM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z');
+    if (/hints/.test(l)) return p('M9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.7.3-.9.8-.9 1.7M12 17.5h.01');
     if (/cut/.test(l)) return p('M6 6l12 12M18 6L6 18M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4');
     if (/export/.test(l)) return p('M12 15V4M7 9l5-5 5 5M5 20h14');
     if (/import|load/.test(l)) return p('M12 4v11M7 10l5 5 5-5M5 20h14');
@@ -6349,7 +6441,7 @@
     }
     else if ((e.key === 'h' || e.key === 'H') && !mod){ setHudHidden(!hudHidden); }
     else if ((e.key === 'p' || e.key === 'P') && !mod && openTrayId){ setTrayPeek(!trayPeek); }
-    else if (e.key === 'Escape'){ closeTrays(); }
+    else if (e.key === 'Escape'){ stopTour(); closeTrays(); }
     else if (e.key === '1') setTool('orbit');
     else if (e.key === '2') setTool('move');
     else if (e.key === '3') setTool('pen');
