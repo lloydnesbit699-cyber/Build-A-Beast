@@ -53,9 +53,9 @@
   body.hud-hidden .rail-right{transform:translate(calc(100% + 18px),-50%); opacity:0; pointer-events:none}
   body.hud-hidden .tray{opacity:0 !important; pointer-events:none !important}
   body.hud-hidden #autosave-pill, body.hud-hidden #restore-bar{opacity:0; pointer-events:none}
-  body.hud-dim .rail{opacity:.68}
+  body.hud-dim .rail{opacity:.16}
   body.hud-dim .rail:hover, body.hud-dim .rail:focus-within{opacity:1}
-  body.hud-dim #hud-toggle{opacity:.8}
+  body.hud-dim #hud-toggle{opacity:.45}
   body.hud-dim #hud-toggle:hover, body.hud-dim #hud-toggle:focus-visible{opacity:1}
   #hud-toggle{
     position:absolute; bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
@@ -1653,7 +1653,7 @@
       if (hudHidden) return;
       if (!openTrayId) document.body.classList.add('hud-dim');
       else scheduleHudDim();
-    }, 15000);
+    }, 4000);
   }
   function wakeHud(){
     document.body.classList.remove('hud-dim');

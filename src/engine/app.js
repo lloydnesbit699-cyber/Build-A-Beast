@@ -280,7 +280,7 @@
       if (hudHidden) return;
       if (!openTrayId) document.body.classList.add('hud-dim');
       else scheduleHudDim();
-    }, 15000);
+    }, 4000);
   }
   function wakeHud(){
     document.body.classList.remove('hud-dim');
