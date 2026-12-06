@@ -280,7 +280,7 @@
       if (hudHidden) return;
       if (!openTrayId) document.body.classList.add('hud-dim');
       else scheduleHudDim();
-    }, 4000);
+    }, 15000);
   }
   function wakeHud(){
     document.body.classList.remove('hud-dim');
@@ -521,8 +521,9 @@
     if (!o || !o.userData) return false;
     if (o.userData.tattoos && o.userData.tattoos.length) return true;
     if (o.userData.fullBodyTattoo) return true;
-    if (o.userData.kind === 'mannequin' || o.userData.kind === 'imported') return true;
-    if (o.userData.kind === 'flagcanvas' && o.userData.flagSpec && o.userData.flagSpec.image) return true;
+    // Only a part actually wearing a tattoo or wrap counts. Imports and
+    // mannequins are ordinary parts until a tattoo lands on them —
+    // treating every import as a tattoo locked the whole scene out.
     return false;
   }
   function ghostItem(it){
@@ -4219,16 +4220,18 @@
       if (rig.clips.length && o.userData._animRoot){
         if (locoEnsureAction(o) && st.mixer){ st.mixer.update(dt * sp); clipDriven = !!L.clip; }
       }
-      var walking = L.mode === 'inplace' || L.mode === 'circle';
+      var walking = L.mode === 'inplace' || L.mode === 'circle' || L.mode === 'fly' || L.mode === 'swim';
       st.phase += dt * sp * (walking ? 5.4 : 1.7);
       var bob = 0, sway = 0;
       if (!clipDriven){
-        if (walking){ bob = Math.abs(Math.sin(st.phase)) * 0.07 * ampK; sway = Math.sin(st.phase) * 0.045 * ampK; }
+        if (L.mode === 'fly'){ bob = (0.38 + Math.sin(st.phase) * 0.09) * ampK; sway = Math.sin(st.phase * 0.7) * 0.03 * ampK; }
+        else if (L.mode === 'swim'){ bob = Math.sin(st.phase) * 0.05 * ampK; sway = Math.sin(st.phase) * 0.09 * ampK; }
+        else if (walking){ bob = Math.abs(Math.sin(st.phase)) * 0.07 * ampK; sway = Math.sin(st.phase) * 0.045 * ampK; }
         else { bob = Math.sin(st.phase) * 0.016 * ampK; sway = Math.sin(st.phase * 0.5) * 0.012 * ampK; }
       }
       o.position.y += (bob - st.lastBob); st.lastBob = bob;
       o.rotation.z += (sway - st.lastSway); st.lastSway = sway;
-      if (L.mode === 'circle'){
+      if (L.mode === 'circle' || L.mode === 'fly' || L.mode === 'swim'){
         // Travel: walk forward along the part's facing, turning as it
         // goes, so it walks a wide circle over the ground.
         var step = 0.95 * sp * dt;
@@ -4469,21 +4472,53 @@
     names.forEach(function(n){ buckets.a[n] = []; buckets.b[n] = []; });
     var na = 0, nb = 0, v = new THREE.Vector3();
     mesh.updateWorldMatrix(true, false);
-    for (var i = 0; i + 2 < count; i += 3){
-      var cx = 0, cy = 0;
-      for (var k = 0; k < 3; k++){
-        v.fromBufferAttribute(posA, i + k).applyMatrix4(mesh.matrixWorld);
-        var sp = worldToClient(v, rect);
-        cx += sp.x; cy += sp.y;
+    // Subdivide coarse faces before classifying, so a cut drawn across
+    // one big triangle (or a low-poly creature face) still lands inside
+    // it instead of the whole face falling on one side.
+    var triTotal = Math.floor(count / 3);
+    var cutDepth = triTotal <= 600 ? 4 : (triTotal <= 6000 ? 3 : (triTotal <= 60000 ? 2 : 0));
+    function vertRec(idx){
+      var rec = {};
+      names.forEach(function(n){
+        var at = g.attributes[n], comps = [];
+        for (var c = 0; c < at.itemSize; c++) comps.push(at.getComponent(idx, c));
+        rec[n] = comps;
+      });
+      return rec;
+    }
+    function midRec(a, b){
+      var rec = {};
+      names.forEach(function(n){
+        var comps = [];
+        for (var c = 0; c < a[n].length; c++) comps.push((a[n][c] + b[n][c]) / 2);
+        rec[n] = comps;
+      });
+      return rec;
+    }
+    function screenOf(rec){
+      v.set(rec.position[0], rec.position[1], rec.position[2]).applyMatrix4(mesh.matrixWorld);
+      return worldToClient(v, rect);
+    }
+    function pushSubTri(a, b, c, depth){
+      if (depth > 0){
+        var ab = midRec(a, b), bc = midRec(b, c), ca = midRec(c, a);
+        pushSubTri(a, ab, ca, depth - 1);
+        pushSubTri(ab, b, bc, depth - 1);
+        pushSubTri(ca, bc, c, depth - 1);
+        pushSubTri(ab, bc, ca, depth - 1);
+        return;
       }
-      var side = classify(cx / 3, cy / 3) ? 'a' : 'b';
-      for (var k2 = 0; k2 < 3; k2++){
+      var sa = screenOf(a), sb = screenOf(b), sc = screenOf(c);
+      var side = classify((sa.x + sb.x + sc.x) / 3, (sa.y + sb.y + sc.y) / 3) ? 'a' : 'b';
+      [a, b, c].forEach(function(rec){
         names.forEach(function(n){
-          var at = g.attributes[n];
-          for (var c = 0; c < at.itemSize; c++) buckets[side][n].push(at.getComponent(i + k2, c));
+          for (var c = 0; c < rec[n].length; c++) buckets[side][n].push(rec[n][c]);
         });
-      }
+      });
       if (side === 'a') na++; else nb++;
+    }
+    for (var i = 0; i + 2 < count; i += 3){
+      pushSubTri(vertRec(i), vertRec(i + 1), vertRec(i + 2), cutDepth);
     }
     function build(side, n){
       if (!n) return null;
@@ -4573,7 +4608,7 @@
       showErr('That cut was too small to land — drag a bigger loop or a line right across the part. Nothing was changed.');
       return;
     }
-    var target = pickCutTarget(path);
+    var target = (selected && !isLocked(selected)) ? selected : pickCutTarget(path);
     if (!target){
       cutSetStatus('That path was drawn over empty ground — nothing there to cut, and nothing was changed. Draw across a part to cut it.');
       showErr('That path was drawn over empty ground — nothing there to cut. Draw across a part to cut it.');
@@ -4608,6 +4643,20 @@
       }
     } else {
       target.children.forEach(function(ch){ splitNodeInto(ch, classify, rect, counts, kidsA, kidsB); });
+    }
+    if (!kidsA.length || !kidsB.length || !counts.a || !counts.b){
+      // Assume rule fallback: the path was meant to cut the selected part,
+      // so split at the path centroid across the part's screen bounds.
+      var cx = 0, cy = 0; path.forEach(function(pt){ cx += pt.x; cy += pt.y; }); cx /= path.length; cy /= path.length;
+      var spreadX = 0, spreadY = 0; path.forEach(function(pt){ spreadX = Math.max(spreadX, Math.abs(pt.x - cx)); spreadY = Math.max(spreadY, Math.abs(pt.y - cy)); });
+      var fb = spreadX >= spreadY ? function(x, y){ return x < cx; } : function(x, y){ return y < cy; };
+      counts = { a:0, b:0 }; kidsA = []; kidsB = [];
+      if (target.isMesh){
+        var r1 = splitMeshGeometry(target, fb, rect);
+        if (r1){ counts.a += r1.na; counts.b += r1.nb; var mk2 = function(g){ if (!g) return null; var mat = Array.isArray(target.material) ? target.material.map(function(mm){ return mm.clone(); }) : (target.material && target.material.clone ? target.material.clone() : target.material); var m = new THREE.Mesh(g, mat); m.name = target.name; m.castShadow = true; m.receiveShadow = true; return m; }; var fa = mk2(r1.a), fbb = mk2(r1.b); if (fa) kidsA.push(fa); if (fbb) kidsB.push(fbb); }
+      } else {
+        target.children.forEach(function(ch){ splitNodeInto(ch, fb, rect, counts, kidsA, kidsB); });
+      }
     }
     if (!kidsA.length || !kidsB.length || !counts.a || !counts.b){
       cutSetStatus('That path did not split "' + target.userData.name + '" — ' + (closed
