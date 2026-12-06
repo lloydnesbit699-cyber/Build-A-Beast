@@ -599,24 +599,21 @@
     }
   }
   function updateTattooFocus(origin, quiet){
-    var involved = selection.filter(partInvolvesTattoo);
-    if (!involved.length){
-      // Nothing tattoo-bound is selected any more: the lock-out ends
-      // and the next tattoo selection can engage it fresh.
+    // Manual only: grabbing, moving, or selecting a part never locks
+    // the scene out by itself. The lock-out engages solely from the
+    // "Lock to this part" tap in the tattoo section, and ends when
+    // the selection clears or is remade from the HUD.
+    if (!selection.length || origin === 'hud'){
       focusSuppressed = false;
       if (tattooFocus) setTattooFocus(false);
       return;
     }
-    if (origin === 'hud'){
-      // A HUD menu reselection releases the lock-out, and it stays
-      // released until the selection stops involving a tattoo and a
-      // canvas selection involves one again.
-      focusSuppressed = true;
-      if (tattooFocus) setTattooFocus(false);
-      return;
+    if (tattooFocus){
+      // Keep the lock on the parts it was engaged for; if the
+      // selection moved outside them, the lock-out is over.
+      var stillIn = selection.every(function(o){ return focusSet.indexOf(o) >= 0; });
+      if (!stillIn) setTattooFocus(false);
     }
-    if (focusSuppressed){ if (tattooFocus) setTattooFocus(false); return; }
-    setTattooFocus(true, quiet);
   }
   function reevaluateTattooFocus(quiet){
     // Tattoo data changed without a selection change (a tattoo was
@@ -641,6 +638,11 @@
   if (tfReleaseBtn) tfReleaseBtn.addEventListener('click', function(){
     selectionOrigin = 'hud';
     select(null);
+  });
+  var tfLockBtn = document.getElementById('sel-tattoo-lock');
+  if (tfLockBtn) tfLockBtn.addEventListener('click', function(){
+    if (!selection.length){ showErr('Select the part first, then tap Lock to this part.'); return; }
+    setTattooFocus(true);
   });
   var tfTrayReleaseBtn = document.getElementById('sel-tattoo-release');
   if (tfTrayReleaseBtn) tfTrayReleaseBtn.addEventListener('click', function(){
