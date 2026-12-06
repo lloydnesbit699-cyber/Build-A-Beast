@@ -1,0 +1,47 @@
+<style>
+#bab-library-btn{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));z-index:70;min-height:44px;padding:7px 15px;border-radius:999px;background:rgba(16,17,22,.78);border:1px solid rgba(255,255,255,.16);color:#f2f0e9;font:700 12.5px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px)}
+#bab-library{position:fixed;inset:auto 10px calc(64px + env(safe-area-inset-bottom)) auto;width:min(430px,calc(100vw - 20px));max-height:min(70vh,640px);z-index:71;display:none;flex-direction:column;background:rgba(18,20,28,.94);border:1px solid rgba(255,255,255,.16);border-radius:22px;color:#f2f0e9;box-shadow:0 16px 40px rgba(0,0,0,.45);overflow:hidden}
+#bab-library.open{display:flex}
+#bab-library header{display:flex;gap:8px;align-items:center;padding:12px}
+#bab-library h2{font-size:15px;margin:0;flex:1}
+#bab-library input{flex:1;min-width:0;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#f2f0e9;padding:8px 11px}
+#bab-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px;overflow:auto;padding:0 12px 12px}
+.bab-asset{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#f2f0e9;border-radius:14px;padding:7px;cursor:pointer;text-align:center}
+.bab-asset img{width:52px;height:52px;object-fit:contain;image-rendering:pixelated;display:block;margin:0 auto 5px}
+.bab-asset span{display:block;font-size:10.5px;font-weight:700;line-height:1.15}
+.bab-asset small{display:block;color:#b9bdc9;font-size:9.5px;margin-top:2px}
+#bab-library-status{padding:0 12px 10px;color:#b9bdc9;font-size:11.5px}
+</style>
+<button id="bab-library-btn" type="button">Library</button>
+<section id="bab-library" aria-label="Build-A-Beast core library">
+  <header><h2>Core Library</h2><input id="bab-library-search" type="search" placeholder="Search assets" aria-label="Search assets"></header>
+  <div id="bab-library-status">Tap an asset to add it to the scene.</div>
+  <div id="bab-library-grid"></div>
+</section>
+<script>
+window.BUILD_A_BEAST_CORE_LIBRARY={{ASSETS_JSON}};
+(function(){
+  var btn=document.getElementById('bab-library-btn'), panel=document.getElementById('bab-library'), grid=document.getElementById('bab-library-grid'), search=document.getElementById('bab-library-search'), status=document.getElementById('bab-library-status');
+  function render(){
+    var q=(search.value||'').toLowerCase(); grid.innerHTML='';
+    window.BUILD_A_BEAST_CORE_LIBRARY.filter(function(a){return !q || (a.name+' '+a.kind+' '+a.file).toLowerCase().indexOf(q)>-1;}).forEach(function(a){
+      var b=document.createElement('button'); b.type='button'; b.className='bab-asset'; b.setAttribute('aria-label','Add '+a.name);
+      b.innerHTML='<img alt=""><span></span><small></small>'; b.querySelector('img').src=a.dataUrl; b.querySelector('span').textContent=a.name; b.querySelector('small').textContent=a.kind;
+      b.addEventListener('click', function(){ addAsset(a); }); grid.appendChild(b);
+    });
+  }
+  function addAsset(a){
+    status.textContent='Adding '+a.name+'...';
+    fetch(a.dataUrl).then(function(r){return r.blob();}).then(function(blob){
+      var file=new File([blob], a.file, {type:'image/png'});
+      var input=document.getElementById('file-flag');
+      var dt=new DataTransfer(); dt.items.add(file); input.files=dt.files;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+      status.textContent=a.name+' sent to the scene.';
+    }).catch(function(e){ status.textContent='Could not add '+a.name+': '+e.message; });
+  }
+  btn.addEventListener('click', function(){ panel.classList.toggle('open'); if(panel.classList.contains('open')) render(); });
+  search.addEventListener('input', render);
+})();
+</script>
+

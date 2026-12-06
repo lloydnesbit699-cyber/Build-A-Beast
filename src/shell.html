@@ -1,0 +1,1374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>Build-A-Beast 1.0</title>
+<style>
+  :root{
+    --panel:rgba(24,26,34,.50); --panel-solid:#1a1d27; --line:rgba(255,255,255,.16);
+    --text:#f2f0e9; --muted:#b9bdc9; --accent:#f2b33d; --accent-ink:#1a1405;
+    --danger:#ff7a7e; --sphere:#39415a; --sphere-hi:#4a5474;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background:#0a0c12; color:var(--text); overflow:hidden;
+    user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent;
+    /* No double-tap zoom anywhere in the editor: a quick second tap used
+       to zoom the page and push the sphere rails (the HUD) off-screen,
+       so the HUD looked like it had vanished. Scene zoom is the
+       controls' pinch / wheel, which this does not touch. */
+    touch-action:manipulation;
+  }
+  button, input{font:inherit; touch-action:manipulation}
+  button{min-height:44px; min-width:44px}
+  #app{position:fixed; inset:0}
+  #canvas-wrap{position:absolute; inset:0}
+  #canvas-wrap canvas{display:block; width:100%; height:100%; touch-action:none}
+
+  /* ---------- Sphere rails: main spheres split down the left & right edges ---------- */
+  .rail{
+    position:absolute; top:50%; transform:translateY(-50%); z-index:30;
+    display:flex; flex-direction:column; align-items:center; gap:8px;
+    background:rgba(84,92,114,.20); border:1px solid rgba(255,255,255,.13);
+    border-radius:999px; padding:10px 8px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow:0 10px 28px rgba(0,0,0,.35);
+    transition:opacity .35s ease, transform .38s cubic-bezier(.22,1,.36,1);
+  }
+  /* ---------- HUD clear-view: hide the rails, or let them fade back ----------
+     The rails sit on top of the model, so the HUD can get out of the
+     way on purpose. Hide HUD (pill at the bottom centre, or the H key)
+     slides both rails off their edges, closes any tray, and fades the
+     top pills away — only the pill itself stays, so bringing the HUD
+     back is always one tap. Left alone for a few seconds with no tray
+     open, the rails also sink to a faint ghost so the model shows
+     through; touching or hovering a rail wakes it at full strength. */
+  body.hud-hidden .rail-left{transform:translate(calc(-100% - 18px),-50%); opacity:0; pointer-events:none}
+  body.hud-hidden .rail-right{transform:translate(calc(100% + 18px),-50%); opacity:0; pointer-events:none}
+  body.hud-hidden .tray{opacity:0 !important; pointer-events:none !important}
+  body.hud-hidden #autosave-pill, body.hud-hidden #restore-bar{opacity:0; pointer-events:none}
+  body.hud-dim .rail{opacity:.16}
+  body.hud-dim .rail:hover, body.hud-dim .rail:focus-within{opacity:1}
+  body.hud-dim #hud-toggle{opacity:.45}
+  body.hud-dim #hud-toggle:hover, body.hud-dim #hud-toggle:focus-visible{opacity:1}
+  #hud-toggle{
+    position:absolute; bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    z-index:60; display:inline-flex; align-items:center; gap:7px;
+    min-height:44px; padding:7px 15px; border-radius:999px;
+    background:rgba(16,17,22,.66); border:1px solid var(--line); color:var(--text);
+    font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 6px 18px rgba(0,0,0,.35);
+    transition:opacity .3s ease, background .2s ease;
+  }
+  #hud-toggle svg{width:18px; height:18px; pointer-events:none}
+  #hud-toggle:hover, #hud-toggle:focus-visible{background:rgba(16,17,22,.9); opacity:1}
+  body.hud-hidden #hud-toggle{opacity:.55}
+  body.hud-hidden #hud-toggle:hover, body.hud-hidden #hud-toggle:focus-visible{opacity:1}
+  /* Short landscape screens: shrink the spheres so a whole rail still fits */
+  @media (max-height:540px){
+    .rail{gap:5px; padding:7px 6px}
+    .rail .sphere{width:42px; height:42px; min-width:42px; min-height:42px}
+    .rail .sphere svg{width:19px; height:19px}
+    .rail .sphere.color-face .face{width:28px; height:28px}
+    .rail-tag{display:none}
+  }
+  .rail-left{left:calc(10px + env(safe-area-inset-left))}
+  .rail-right{right:calc(10px + env(safe-area-inset-right))}
+  .rail-tag{
+    font-size:9.5px; font-weight:800; letter-spacing:.08em; text-transform:uppercase;
+    color:var(--muted); writing-mode:vertical-rl; text-orientation:mixed;
+    padding:2px 0; pointer-events:none;
+  }
+  /* ---------- Orb actions inside trays: icon spheres + floating label ---------- */
+  .orb-row{display:flex; gap:10px 8px; flex-wrap:wrap; align-items:flex-start; justify-content:center}
+  .orb{
+    width:64px; min-width:64px; min-height:0; padding:0; border:0; background:none; color:var(--text);
+    display:flex; flex-direction:column; align-items:center; gap:4px; cursor:pointer; position:relative;
+  }
+  .orb-ball{
+    width:50px; height:50px; border-radius:50%; flex:none;
+    background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.88), rgba(56,64,88,.78) 70%);
+    border:2px solid rgba(242,179,61,.0);
+    display:flex; align-items:center; justify-content:center;
+    box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35);
+  }
+  .orb-ball svg{width:22px; height:22px; pointer-events:none}
+  /* Color thumbnails: little rendered previews inside the orb balls */
+  .orb-ball{overflow:hidden; position:relative}
+  .orb-ball img.thumb{display:none; width:100%; height:100%; object-fit:cover; border-radius:50%; pointer-events:none}
+  .orb-ball.has-thumb img.thumb{display:block}
+  .orb-ball.has-thumb svg{display:none}
+  /* Color disc: a filled preview painted straight onto the ball in the
+     part's color, under the rendered thumbnail. It needs no WebGL pass,
+     so the ball is never an empty ring — if the 3D render is unavailable
+     or comes back blank, the disc and the shape glyph still show the
+     color, and the name label under the ball always shows. */
+  .orb-ball .disc{position:absolute; inset:0; border-radius:50%; pointer-events:none}
+  .orb-ball svg{position:relative}
+  .sel-thumb{
+    display:none; width:88px; height:88px; margin:0 auto 8px; border-radius:20px;
+    border:1px solid var(--line); object-fit:contain;
+    background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.35), rgba(30,34,48,.5) 75%);
+  }
+  .orb:hover .orb-ball, .orb:focus-visible .orb-ball{border-color:rgba(242,179,61,.6)}
+  .orb[aria-pressed="true"] .orb-ball{border-color:var(--accent); background:radial-gradient(circle at 32% 26%, rgba(242,179,61,.85), rgba(120,84,20,.8) 75%); color:var(--accent-ink)}
+  .orb:disabled{opacity:.38; cursor:default}
+  .orb.danger .orb-ball{color:var(--danger)}
+  .orb-label{font-size:11px; font-weight:700; line-height:1.15; text-align:center; max-width:66px; color:var(--text)}
+  .orb .tip{
+    position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%);
+    background:rgba(16,17,22,.92); color:var(--text); font-size:11.5px; font-weight:700;
+    padding:4px 9px; border-radius:999px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .15s; z-index:5;
+  }
+  .orb:hover .tip, .orb:focus-visible .tip{opacity:1}
+  .sphere{
+    position:relative; width:54px; height:54px; min-width:54px; min-height:54px;
+    border-radius:50%; border:2px solid rgba(242,179,61,.0);
+    background:radial-gradient(circle at 32% 26%, rgba(112,124,158,.88), rgba(56,64,88,.78) 70%);
+    color:#fff; cursor:pointer; padding:0; flex:none;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35);
+  }
+  .sphere svg{width:24px; height:24px; pointer-events:none}
+  .sphere:hover{border-color:rgba(242,179,61,.55)}
+  .sphere.open, .sphere.active{border-color:var(--accent)}
+  .sphere:disabled{opacity:.38; cursor:default}
+  .sphere .dot{
+    position:absolute; top:-2px; right:-2px; width:13px; height:13px; border-radius:50%;
+    background:#57d977; border:2px solid #20242f; display:none;
+  }
+  .sphere.has-dot .dot{display:block}
+  .sphere.color-face{background:var(--sphere)}
+  .sphere.color-face .face{
+    width:36px; height:36px; border-radius:50%; border:2px solid rgba(255,255,255,.28);
+    pointer-events:none;
+  }
+  .sphere.hidden{display:none}
+  .sphere .tip{
+    position:absolute; top:50%; transform:translateY(-50%);
+    background:rgba(16,17,22,.92); color:var(--text); font-size:12px; font-weight:700;
+    padding:5px 10px; border-radius:999px; white-space:nowrap; opacity:0; pointer-events:none;
+    transition:opacity .15s; z-index:6;
+    box-shadow:0 4px 14px rgba(0,0,0,.4);
+  }
+  /* Hovering labels bloom inward, toward the middle of the screen */
+  .rail-left .sphere .tip{left:calc(100% + 10px)}
+  .rail-right .sphere .tip{right:calc(100% + 10px)}
+  .sphere:hover .tip, .sphere.open .tip, .sphere:focus-visible .tip{opacity:1}
+
+  /* ---------- Blooming-sphere trays ----------
+     A tray starts life as a sphere on its rail: closed, it is small,
+     round and pulled back against the rail edge. Open, it blooms —
+     the panel itself swells out of the sphere's spot (round corners
+     relaxing from a full circle into the tray's soft rectangle), a
+     row of five little spheres unfurls under the title like petals,
+     and every orb ball inside pops open in turn with a halo ring.
+     The rail sphere that opened it keeps a blooming halo while its
+     tray is open, so you can always see which sphere a tray grew from. */
+  .tray{
+    position:absolute; top:50%; z-index:29;
+    background:rgba(18,20,28,.44); border:1px solid var(--line); border-radius:26px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 12px 30px rgba(0,0,0,.28);
+    padding:10px 12px; width:max-content;
+    max-width:min(520px, calc(100vw - 86px));
+    max-height:88vh; overflow-y:auto; overscroll-behavior:contain;
+    opacity:0; pointer-events:none;
+    transition:opacity .22s ease, transform .38s cubic-bezier(.22,1.45,.36,1), border-radius .38s cubic-bezier(.22,1.45,.36,1);
+    will-change:transform, opacity;
+  }
+  /* Left-rail trays bloom out to the right of the left rail, growing
+     from the sphere's own centre-line. */
+  .tray.from-left{left:calc(78px + env(safe-area-inset-left)); transform-origin:0% 50%; transform:translate(-26px,-50%) scale(.45); border-radius:999px}
+  .tray.from-left.open{transform:translate(0,-50%) scale(1); border-radius:26px}
+  /* Right-rail trays bloom out to the left of the right rail. */
+  .tray.from-right{right:calc(78px + env(safe-area-inset-right)); transform-origin:100% 50%; transform:translate(26px,-50%) scale(.45); border-radius:999px}
+  .tray.from-right.open{transform:translate(0,-50%) scale(1); border-radius:26px}
+  .tray.open{opacity:1; pointer-events:auto}
+  #tray-selected{width:min(430px, calc(100vw - 86px))}
+  /* The five petal spheres under every tray title (injected by script). */
+  .bloom-dots{display:flex; gap:7px; justify-content:center; align-items:center; margin:-2px 0 9px; height:12px}
+  .bloom-dots span{
+    width:9px; height:9px; border-radius:50%; flex:none;
+    background:radial-gradient(circle at 32% 26%, rgba(150,164,205,.95), rgba(56,64,88,.85) 72%);
+    box-shadow: inset 0 1px 2px rgba(255,255,255,.4), 0 2px 5px rgba(0,0,0,.35);
+    transform:scale(.2); opacity:.25;
+  }
+  .bloom-dots span:nth-child(3){width:12px; height:12px; background:radial-gradient(circle at 32% 26%, rgba(242,179,61,.95), rgba(140,96,22,.9) 75%)}
+  @keyframes petal{
+    0%{transform:scale(.2) translateY(5px); opacity:.25}
+    60%{transform:scale(1.25) translateY(-1px); opacity:1}
+    100%{transform:scale(1) translateY(0); opacity:1}
+  }
+  .tray.open .bloom-dots span{animation:petal .45s cubic-bezier(.2,1.5,.4,1) both; animation-delay:var(--d,0s)}
+  /* Halo on the rail sphere whose tray is blooming open. */
+  .sphere.open{animation:spherePulse 1.6s ease-in-out infinite}
+  @keyframes spherePulse{
+    0%,100%{box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35), 0 0 0 0 rgba(242,179,61,.45)}
+    50%{box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 3px 8px rgba(0,0,0,.35), 0 0 0 9px rgba(242,179,61,0)}
+  }
+  /* Autosave pill + restored-scene bar, top centre, clear of the rails. */
+  #autosave-pill{
+    position:absolute; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:31; display:none; align-items:center; gap:7px;
+    background:rgba(16,17,22,.78); border:1px solid var(--line); color:var(--text);
+    font-size:12px; font-weight:700; padding:6px 12px; border-radius:999px; white-space:nowrap;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 6px 18px rgba(0,0,0,.35); pointer-events:none;
+    max-width:calc(100vw - 150px); overflow:hidden; text-overflow:ellipsis;
+  }
+  /* Mode toast: brief centre-top confirmation when a double-tap on the
+     canvas toggles between Move and Drawing, so the new mode is never
+     a guess. Pointer-events off — it never blocks a drag or a stroke. */
+  #mode-toast{
+    position:absolute; top:calc(54px + env(safe-area-inset-top)); left:50%;
+    transform:translate(-50%,-6px); z-index:62;
+    display:inline-flex; align-items:center; gap:8px;
+    background:rgba(16,17,22,.88); border:1px solid rgba(242,179,61,.65); color:var(--text);
+    font-size:13.5px; font-weight:800; padding:8px 16px; border-radius:999px; white-space:nowrap;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 8px 22px rgba(0,0,0,.4);
+    opacity:0; pointer-events:none; transition:opacity .18s ease, transform .18s ease;
+    max-width:calc(100vw - 32px);
+  }
+  #mode-toast.show{opacity:1; transform:translate(-50%,0)}
+  #mode-toast .mode-dot{width:9px; height:9px; border-radius:50%; background:var(--accent); flex:none}
+  #mode-toast.draw .mode-dot{background:#57d977}
+  @media (prefers-reduced-motion: reduce){ #mode-toast{transition:none} }
+  /* Silent autosave: the pill never pops up over the canvas any more —
+     it flashed "Autosaving…" at the top on every change and got in the
+     way of the build. Autosave still runs exactly as before; its status
+     lives in the Files tray, and the green dot on the Files sphere is
+     the only on-canvas sign that a save has landed. */
+  #autosave-pill.show{display:none}
+  #autosave-pill .save-dot{width:9px; height:9px; border-radius:50%; background:#57d977; flex:none}
+  #autosave-pill.dirty .save-dot{background:var(--accent)}
+  #autosave-pill.failed .save-dot{background:var(--danger)}
+  #restore-bar{
+    position:absolute; top:calc(48px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:32; display:none; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;
+    background:rgba(16,17,22,.88); border:1px solid rgba(242,179,61,.55); color:var(--text);
+    font-size:12.5px; font-weight:700; padding:8px 10px 8px 14px; border-radius:16px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 10px 26px rgba(0,0,0,.4); max-width:calc(100vw - 32px); text-align:center;
+  }
+  #restore-bar.show{display:flex}
+  #restore-bar .chip{min-height:40px; padding:5px 11px; font-size:12.5px}
+  /* ---------- Tattoo focus bar ----------
+     When the selection involves a tattoo (or a part made to wear
+     one), the rest of the scene locks out and ghosts back until the
+     selection is remade from the HUD. This bar is the HUD's half of
+     that bargain: it names what the focus is on, jumps straight to
+     the tattoo tools, and Release is the reselection that ends the
+     lock-out. It sits where the restore bar sits, top centre. */
+  #tattoo-focus-bar{
+    position:absolute; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:34; display:none; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;
+    background:rgba(16,17,22,.92); border:1px solid rgba(242,179,61,.7); color:var(--text);
+    font-size:12.5px; font-weight:700; padding:7px 8px 7px 13px; border-radius:16px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 10px 26px rgba(0,0,0,.4); max-width:calc(100vw - 32px); text-align:center;
+    transition:opacity .3s ease;
+  }
+  #tattoo-focus-bar.show{display:flex}
+  #tattoo-focus-bar svg{width:16px; height:16px; color:var(--accent); flex:none}
+  #tattoo-focus-bar .tfb-sub{color:var(--muted); font-weight:600}
+  #tattoo-focus-bar .chip{min-height:40px; padding:5px 11px; font-size:12.5px}
+  body.hud-hidden #tattoo-focus-bar{opacity:0; pointer-events:none}
+  body.hud-dim #tattoo-focus-bar{opacity:.45}
+  body.hud-dim #tattoo-focus-bar:hover, body.hud-dim #tattoo-focus-bar:focus-within{opacity:1}
+  /* While tattoo focus is on, the Selected tray leads with the
+     tattoo workflow section (the script moves it to the top) and the
+     Tattesh rail sphere carries the accent ring, so the tattoo tools'
+     home is marked on the HUD for as long as the lock-out lasts. */
+  #tray-selected.focus-mode #subcat-tattoo{border-color:rgba(242,179,61,.6); background:rgba(242,179,61,.08)}
+  .sphere.tattoo-hot{border-color:var(--accent); animation:spherePulse 1.6s ease-in-out infinite}
+  @media (prefers-reduced-motion: reduce){
+    #tattoo-focus-bar{transition:none}
+    .sphere.tattoo-hot{animation:none}
+  }
+  /* Lock state in the Selected tray. */
+  .lock-pill{
+    display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 12px;
+    font-size:12.5px; font-weight:800; border:1px solid var(--line); background:rgba(255,255,255,.05); color:var(--muted);
+  }
+  .lock-pill svg{width:15px; height:15px}
+  .lock-pill.on{background:rgba(87,217,119,.16); border-color:rgba(87,217,119,.6); color:#a9ecbb}
+  .lock-pill.mixed{background:rgba(242,179,61,.14); border-color:rgba(242,179,61,.55); color:#f7cf7d}
+  #tray-selected.is-locked .sel-thumb{box-shadow:0 0 0 2px rgba(87,217,119,.65)}
+
+  /* ---------- Subcategories inside a tray ---------- */
+  .subcat{
+    background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.10);
+    border-radius:16px; padding:8px 8px 9px; margin-top:8px;
+  }
+  .subcat:first-of-type{margin-top:0}
+  .subcat-title{
+    font-size:11px; font-weight:800; letter-spacing:.07em; text-transform:uppercase;
+    color:var(--accent); text-align:center; margin:0 0 7px;
+  }
+  .subcat .counts:first-child{margin-top:0}
+
+  /* Bloom-in: subcategories unfold, then every sphere inside pops
+     open one after another — small, overshooting, settling — with a
+     halo ring blooming off each orb ball as it lands. */
+  @keyframes bloom{
+    from{opacity:0; transform:scale(.45) translateY(14px)}
+    55%{opacity:1; transform:scale(1.06) translateY(-2px)}
+    to{opacity:1; transform:scale(1) translateY(0)}
+  }
+  @keyframes ballBloom{
+    from{transform:scale(.3); box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 0 0 0 rgba(242,179,61,.55)}
+    55%{transform:scale(1.14); box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 0 0 7px rgba(242,179,61,.28)}
+    to{transform:scale(1); box-shadow: inset 0 1px 2px rgba(255,255,255,.35), 0 0 0 0 rgba(242,179,61,0)}
+  }
+  .tray.open .subcat{animation:bloom .38s cubic-bezier(.2,1.35,.4,1) both; animation-delay:var(--d,0s)}
+  .tray.open .orb{animation:bloom .38s cubic-bezier(.2,1.35,.4,1) both; animation-delay:var(--d,0s)}
+  .tray.open .orb .orb-ball{animation:ballBloom .45s cubic-bezier(.2,1.4,.4,1) both; animation-delay:var(--d,0s)}
+  .tray.open .swatch{animation:bloom .32s cubic-bezier(.2,1.35,.4,1) both; animation-delay:var(--d,0s)}
+  .tray.open .chip{animation:bloom .34s cubic-bezier(.2,1.35,.4,1) both; animation-delay:var(--d,0s)}
+  .orb:hover .orb-ball{transform:scale(1.07)}
+  .orb-ball{transition:transform .18s cubic-bezier(.2,1.4,.4,1)}
+  @media (prefers-reduced-motion: reduce){
+    .tray.open .subcat, .tray.open .orb, .tray.open .orb .orb-ball, .tray.open .swatch, .tray.open .chip, .tray.open .bloom-dots span{animation:none}
+    .tray{transition:none}
+    .rail, #hud-toggle{transition:none}
+    .sphere.open{animation:none}
+    .orb:hover .orb-ball{transform:none}
+  }
+  .tray .row{display:flex; gap:6px; flex-wrap:wrap; align-items:center; justify-content:center}
+  .tray .row + .row{margin-top:6px}
+  .tray-title{
+    font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--muted); text-align:center; margin:0 0 8px;
+  }
+  .chip{
+    border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--text);
+    border-radius:12px; padding:7px 11px; font-weight:700; font-size:13.5px; cursor:pointer;
+    display:inline-flex; align-items:center; gap:6px; min-height:44px;
+  }
+  .chip svg{width:18px; height:18px}
+  .chip[aria-pressed="true"]{background:var(--accent); color:var(--accent-ink); border-color:var(--accent)}
+  .chip.danger{color:var(--danger)}
+  .chip:disabled{opacity:.38; cursor:default}
+  .shape-chip{flex-direction:column; gap:3px; min-width:58px; font-size:12px; padding:7px 8px}
+  .shape-chip svg{width:22px; height:22px}
+  .swatch{
+    width:36px; height:36px; min-width:36px; min-height:36px; border-radius:50%;
+    border:2px solid rgba(255,255,255,.35); cursor:pointer; padding:0; flex:none;
+  }
+  .swatch[aria-pressed="true"]{border-color:#fff; box-shadow:0 0 0 3px rgba(0,0,0,.35), 0 0 0 5px var(--accent)}
+  .set-label{font-size:12px; font-weight:700; color:var(--muted); text-align:center; margin:6px 0 4px}
+  .custom-color{
+    width:36px; height:36px; border-radius:50%; overflow:hidden; border:2px solid rgba(255,255,255,.55);
+    position:relative; flex:none; cursor:pointer; display:inline-block;
+  }
+  /* The native color input stays clickable but invisible, so the label's
+     rainbow gradient shows as the wheel instead of the browser's own
+     color-button rendering covering it. */
+  .custom-color input{position:absolute; inset:-8px; width:60px; height:60px; border:0; padding:0; cursor:pointer; opacity:0}
+  .hex-row{display:flex; align-items:center; gap:8px; justify-content:center; margin-top:10px; flex-wrap:wrap}
+  .hex-preview{width:36px; height:36px; border-radius:50%; border:2px solid rgba(255,255,255,.55); flex:none}
+  .hex-input{
+    width:108px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
+    border-radius:10px; padding:8px 10px; min-height:44px; font-variant-numeric:tabular-nums;
+    text-transform:uppercase; user-select:text; -webkit-user-select:text;
+  }
+  .slider-row{display:flex; align-items:center; gap:8px; padding:2px 4px}
+  .slider-row label{font-size:13px; color:var(--muted); width:52px; text-align:right}
+  input[type="range"]{width:150px; accent-color:var(--accent); height:36px}
+  .val{font-size:13px; color:var(--muted); min-width:32px; font-variant-numeric:tabular-nums}
+  .counts{font-size:12.5px; color:var(--muted); text-align:center; margin-top:8px; font-variant-numeric:tabular-nums}
+  .sel-name{font-size:16px; font-weight:800; text-align:center; margin:0 0 2px}
+  .sel-meta{font-size:13px; font-weight:600; color:#dfe3ee; text-align:center; margin:0 0 8px; font-variant-numeric:tabular-nums}
+  .num-input{
+    width:86px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
+    border-radius:10px; padding:8px 10px; min-height:44px; font-variant-numeric:tabular-nums;
+    user-select:text; -webkit-user-select:text;
+  }
+  .file-name-row{display:flex; align-items:center; gap:8px; justify-content:center; margin-top:8px; flex-wrap:wrap}
+  .file-name-row label{font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+  .file-name-input{
+    flex:1 1 180px; min-width:0; max-width:260px; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
+    border-radius:10px; padding:8px 10px; min-height:44px;
+    user-select:text; -webkit-user-select:text;
+  }
+
+  /* ---------- Precision move (Selected tray) ---------- */
+  .nudge-pad{display:grid; grid-template-columns:repeat(4, minmax(52px, 1fr)); gap:6px; margin:2px auto; max-width:360px}
+  .nudge-pad .chip{justify-content:center; padding:7px 6px}
+  .pos-lab{font-size:13px; font-weight:700; color:var(--muted)}
+  .pos-num{width:78px}
+
+  #err{
+    position:absolute; left:12px; top:12px; z-index:40; display:none;
+    background:rgba(58,17,19,.92); color:#ffd7d7; border:1px solid #e5484d;
+    padding:10px 12px; border-radius:10px; font-size:13px; max-width:min(90vw,480px);
+    white-space:pre-wrap;
+  }
+  @media (max-width:480px){
+    .sphere{width:44px; height:44px; min-width:44px; min-height:44px}
+    .sphere svg{width:20px; height:20px}
+    .sphere.color-face .face{width:29px; height:29px}
+    .rail{gap:6px; padding:8px 6px}
+    .rail-left{left:calc(6px + env(safe-area-inset-left))}
+    .rail-right{right:calc(6px + env(safe-area-inset-right))}
+    .rail-tag{display:none}
+    .tray.from-left{left:calc(60px + env(safe-area-inset-left))}
+    .tray.from-right{right:calc(60px + env(safe-area-inset-right))}
+    .tray{max-width:calc(100vw - 124px)}
+    #tray-selected{width:calc(100vw - 124px)}
+    .orb{width:58px; min-width:58px}
+    .orb-ball{width:46px; height:46px}
+    input[type="range"]{width:120px}
+  }
+
+  /* ---------- Tray peek: see the build without closing the tray ----------
+     With a tray open, the build — a face, say — used to hide behind the
+     panel, worst on a phone where the side tray covered most of the
+     screen. Two answers, working together:
+     1. The Peek pill (shown only while a tray is open) ghosts the tray
+        to almost nothing, so you can check the parts and shapes behind
+        it without closing the tray or losing your place in it.
+     2. On phones the tray stops being a tall side panel altogether and
+        becomes a bottom sheet, leaving the whole top of the screen —
+        the build, the face guy (the color sphere), and both rails —
+        clear. The script also slides the camera so the build centres
+        in whatever strip the tray leaves uncovered. */
+  body.tray-peek .tray.open{opacity:.05 !important; pointer-events:none !important}
+  #peek-toggle{
+    position:absolute; bottom:calc(122px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    z-index:61; display:none; align-items:center; gap:7px;
+    min-height:44px; padding:7px 15px; border-radius:999px;
+    background:rgba(16,17,22,.66); border:1px solid var(--line); color:var(--text);
+    font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 6px 18px rgba(0,0,0,.35);
+    transition:opacity .3s ease, background .2s ease;
+  }
+  #peek-toggle.show{display:inline-flex}
+  #peek-toggle svg{width:18px; height:18px; pointer-events:none}
+  #peek-toggle:hover, #peek-toggle:focus-visible{background:rgba(16,17,22,.9); opacity:1}
+  body.tray-peek #peek-toggle{border-color:rgba(242,179,61,.65)}
+  body.hud-hidden #peek-toggle{opacity:0; pointer-events:none}
+  @media (prefers-reduced-motion: reduce){
+    #peek-toggle{transition:none}
+  }
+  /* ---------- Walk bar: always-on-screen way around the build ----------
+     Getting to the back used to mean finding the Orbit tool or the
+     See-the-back button buried in the View tray — and in Move or Pen a
+     drag moved a part or drew instead of moving you. The walk bar sits
+     under the scene at all times, in every tool: tap an Around button
+     for a 45° step, hold it to keep walking, and Other side glides the
+     camera half a turn in one go. It stays up even with the HUD hidden,
+     like the Hide HUD pill, so the way around is never hidden too. */
+  #walk-bar{
+    position:absolute; bottom:calc(64px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    z-index:59; display:inline-flex; align-items:center; gap:4px;
+    padding:4px; border-radius:999px;
+    background:rgba(16,17,22,.66); border:1px solid var(--line); color:var(--text);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow:0 6px 18px rgba(0,0,0,.35);
+    transition:opacity .3s ease;
+    max-width:calc(100vw - 16px);
+  }
+  .walk-btn{
+    display:inline-flex; align-items:center; gap:6px;
+    min-height:44px; min-width:44px; padding:6px 12px; border-radius:999px;
+    background:transparent; border:1px solid transparent; color:var(--text);
+    font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;
+    touch-action:none; -webkit-user-select:none; user-select:none;
+  }
+  .walk-btn svg{width:18px; height:18px; pointer-events:none; flex:none}
+  .walk-btn:hover, .walk-btn:focus-visible{background:rgba(255,255,255,.10)}
+  .walk-btn.walking{background:rgba(242,179,61,.22); border-color:rgba(242,179,61,.65)}
+  .walk-btn.main{border-color:rgba(242,179,61,.55); background:rgba(242,179,61,.14)}
+  body.hud-dim #walk-bar{opacity:.45}
+  body.hud-dim #walk-bar:hover, body.hud-dim #walk-bar:focus-within{opacity:1}
+  @media (max-width:480px){
+    .walk-btn{padding:6px 9px; font-size:12px}
+    .walk-btn .walk-txt-long{display:none}
+  }
+  @media (prefers-reduced-motion: reduce){
+    #walk-bar{transition:none}
+  }
+  /* Phones: trays bloom up from the bottom as a sheet instead of
+     covering the middle of the screen from the side. */
+  @media (max-width:640px){
+    .tray, .tray.from-left, .tray.from-right{
+      left:calc(8px + env(safe-area-inset-left)); right:calc(8px + env(safe-area-inset-right));
+      top:auto; bottom:calc(118px + env(safe-area-inset-bottom));
+      width:auto; max-width:none; max-height:44vh;
+      /* Side padding keeps the sheet's own orbs and sliders clear of
+         the rails, which float above the sheet at the screen edges. */
+      padding-left:62px; padding-right:62px;
+      transform-origin:50% 100%;
+      transform:translateY(26px) scale(.45); border-radius:999px;
+    }
+    .tray.from-left.open, .tray.from-right.open{transform:translateY(0) scale(1); border-radius:26px}
+    #tray-selected{width:auto}
+  }
+
+  /* ---------- Tattesh Studio (built into Mesh Maker) ----------
+     The Tattesh bench as a full-screen overlay: a checkerboard stage
+     where tattoo art floats as pieces — move, draw, erase, freehand
+     cut (loop or line, on finger lift), background removal, lettering,
+     ink looks, a tray to park pieces in — then place, wrap, dip, or
+     flag the result straight onto a part in the scene. */
+  #tattesh-studio{
+    position:fixed; inset:0; z-index:80; display:flex; flex-direction:column;
+    background:rgba(9,11,16,.98); color:var(--text);
+    padding:calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  }
+  #tattesh-studio[hidden]{display:none}
+  .ts-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px}
+  .ts-title{font-size:17px; font-weight:800}
+  .ts-target{font-size:12.5px; font-weight:700; color:var(--muted); flex:1 1 auto; min-width:140px}
+  .ts-tools{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px}
+  .ts-cut-label{font-size:12.5px; font-weight:700; color:var(--muted); align-self:center}
+  #ts-stage-wrap{
+    flex:1 1 auto; min-height:170px; position:relative; border:1px solid var(--line); border-radius:16px; overflow:hidden;
+    background:repeating-conic-gradient(rgba(255,255,255,.13) 0% 25%, rgba(255,255,255,.05) 0% 50%) 0 0/22px 22px, #14161d;
+  }
+  #ts-stage{position:absolute; inset:0; width:100%; height:100%; touch-action:none; display:block}
+  #ts-empty{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    padding:20px; font-size:13.5px; font-weight:600; color:var(--muted); pointer-events:none;
+  }
+  .ts-panel{flex:none; max-height:36vh; overflow-y:auto; overscroll-behavior:contain; padding:8px 0 2px}
+  .ts-sec{font-size:11px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--accent); margin:8px 0 5px}
+  .ts-sec:first-child{margin-top:0}
+  .ts-panel .row{display:flex; gap:6px; flex-wrap:wrap; align-items:center}
+  .ts-panel .row + .row{margin-top:6px}
+  #ts-piece-name{font-size:13.5px; font-weight:700; margin:0 0 4px}
+  #ts-status{font-size:12.5px; color:var(--muted); margin:8px 0 0; min-height:16px}
+  .ts-tray{flex:none; border-top:1px solid var(--line); padding-top:7px; margin-top:4px}
+  .ts-tray-list{display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start}
+  .ts-tray-item{
+    width:60px; min-width:60px; min-height:0; padding:0; border:0; background:none; color:var(--text);
+    display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer;
+  }
+  .ts-tray-item img{
+    width:52px; height:52px; object-fit:contain; border-radius:12px; border:1px solid var(--line);
+    background:repeating-conic-gradient(rgba(255,255,255,.13) 0% 25%, rgba(255,255,255,.05) 0% 50%) 0 0/12px 12px, #14161d;
+    pointer-events:none;
+  }
+  .ts-tray-item span{font-size:10.5px; font-weight:700; text-align:center; line-height:1.15; max-width:62px}
+  .ts-text-input{
+    flex:1 1 150px; min-width:0; background:rgba(255,255,255,.08); border:1px solid var(--line); color:var(--text);
+    border-radius:10px; padding:8px 10px; min-height:44px; user-select:text; -webkit-user-select:text;
+  }
+
+  /* ---------- 3D cut overlay + locomotion ---------- */
+  #cut-overlay{
+    position:absolute; inset:0; width:100%; height:100%; z-index:24;
+    pointer-events:none; display:none;
+  }
+  #cut-overlay.show{display:block}
+  body.tool-cut #canvas-wrap canvas{cursor:crosshair}
+  .loco-clip-row{display:flex; gap:6px; flex-wrap:wrap; justify-content:center; margin-top:4px}
+  .rig-note{font-size:12.5px; line-height:1.45; color:#dfe3ee; text-align:center; margin:2px 0 6px}
+  .rig-note b{color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="canvas-wrap" aria-label="3D viewport"></div>
+  <canvas id="cut-overlay" aria-hidden="true"></canvas>
+  <div id="autosave-pill" aria-hidden="true"><span class="save-dot" aria-hidden="true"></span><span id="autosave-pill-text">Autosave on</span></div>
+  <div id="mode-toast" role="status" aria-live="polite"><span class="mode-dot" aria-hidden="true"></span><span id="mode-toast-text">Move</span></div>
+  <div id="restore-bar" role="status">
+    <span id="restore-bar-text">Restored your autosaved scene.</span>
+    <button class="chip" id="restore-keep">Keep working</button>
+    <button class="chip" id="restore-blank">Start blank</button>
+  </div>
+  <div id="tattoo-focus-bar" role="status">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z"/></svg>
+    <span id="tattoo-focus-text">Tattoo focus</span>
+    <span class="tfb-sub">Other parts are locked out until you reselect here.</span>
+    <button class="chip" id="tattoo-focus-tools">Tattoo tools</button>
+    <button class="chip" id="tattoo-focus-release">Release</button>
+  </div>
+
+  <!-- Small translucent trays, opened from the spheres -->
+  <div class="tray from-left" id="tray-tools" role="group" aria-label="Tools">
+    <p class="tray-title">Tools</p>
+    <section class="subcat">
+      <p class="subcat-title">Move &amp; select</p>
+      <div class="orb-row">
+        <button class="orb" data-tool="orbit" aria-pressed="true" aria-label="Orbit">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v5h-5"/></svg></span>
+          <span class="orb-label">Orbit</span><span class="tip">Orbit — drag to turn the view</span>
+        </button>
+        <button class="orb" data-tool="walk" aria-pressed="false" aria-label="Walk">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13" cy="4.5" r="2.2"/><path d="M13 7l-1 5 3 3v5M12 12l-3.5 2L6 20M12.5 8.5 9 10M12.8 8.8l2.7 1.7"/></svg></span>
+          <span class="orb-label">Walk</span><span class="tip">Walk — drag to look around · W A S D keys walk you through the scene · the Around bar under the scene circles the build</span>
+        </button>
+        <button class="orb" data-tool="move" aria-pressed="false" aria-label="Move">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20"/><path d="m9 5 3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg></span>
+          <span class="orb-label">Move</span><span class="tip">Move — drag parts · Shift-drag = slow &amp; fine · Double-tap canvas ⇄ Drawing</span>
+        </button>
+        <button class="orb" id="btn-multi" aria-pressed="false" aria-label="Multi-select">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M12 8v8M8 12h8"/></svg></span>
+          <span class="orb-label">Multi</span><span class="tip">Multi-select: tap parts to add</span>
+        </button>
+      </div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Draw, cut &amp; remove</p>
+      <div class="orb-row">
+        <button class="orb" data-tool="pen" aria-pressed="false" aria-label="3D Pen">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>
+          <span class="orb-label">3D Pen</span><span class="tip">3D Pen — draw in space · Double-tap canvas ⇄ Move</span>
+        </button>
+        <button class="orb" data-tool="cut" aria-pressed="false" aria-label="Cut 3D — split objects and creatures along your finger's path">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8 20 19M8.2 16.2 20 5"/></svg></span>
+          <span class="orb-label">Cut 3D</span><span class="tip">Cut 3D — draw your exact curve across a part; on finger lift it splits into two movable pieces</span>
+        </button>
+        <button class="orb" data-tool="erase" aria-pressed="false" aria-label="Erase">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21"/><path d="M22 21H7"/></svg></span>
+          <span class="orb-label">Erase</span><span class="tip">Erase — tap a part to remove it</span>
+        </button>
+      </div>
+      <p class="counts" style="margin-top:4px">Cut 3D works on shapes, objects, mannequins, creatures and imports alike: pick the part (or just draw across it), drag the exact curved path you mean — a loop cuts a piece out, a line right across splits it in two. No boxes, no straightening: the cut follows your finger and lands when it lifts. Both pieces stay in the scene — select them, move them, delete one, or Undo to put the part back together whole.</p>
+    </section>
+    <p class="counts" style="margin-top:6px">Double-tap the canvas to toggle Move ⇄ Drawing (3D Pen) — a label at the top confirms which mode you landed in. From Orbit or Erase, a double-tap lands on Move first.</p>
+    <p class="counts" style="margin-top:2px">Getting around: the Around / Other side bar under the scene works in every tool — tap for a step, hold to keep walking, Other side takes you straight round the back. In Walk, drag looks around and the W A S D keys walk you through the scene (Shift = faster); Q / E step you around, and with nothing selected the arrow keys walk too.</p>
+    <p class="counts" style="margin-top:2px">Multi-select: tap parts to add · Desktop: Ctrl/⌘+click adds parts in any tool · Shift+click adds parts outside Move (in Move, Shift+drag is the slow fine drag) · Ctrl+A selects all</p>
+    <p class="counts" style="margin-top:2px">Precision: pick a part, then nudge it with the arrow keys — step sizes, a nudge pad, and exact X / Z live in the Selected sphere.</p>
+  </div>
+
+  <div class="tray from-left" id="tray-color" role="group" aria-label="Colors">
+    <p class="tray-title">Color</p>
+    <section class="subcat">
+    <p class="subcat-title">Bright</p>
+    <div class="row" id="swatches">
+      <button class="swatch" data-color="#e5484d" style="background:#e5484d" title="#e5484d" aria-label="Color #e5484d" aria-pressed="false"></button>
+      <button class="swatch" data-color="#f2792f" style="background:#f2792f" title="#f2792f" aria-label="Color #f2792f" aria-pressed="false"></button>
+      <button class="swatch" data-color="#f2b33d" style="background:#f2b33d" title="#f2b33d" aria-label="Color #f2b33d" aria-pressed="false"></button>
+      <button class="swatch" data-color="#46a758" style="background:#46a758" title="#46a758" aria-label="Color #46a758" aria-pressed="false"></button>
+      <button class="swatch" data-color="#12a594" style="background:#12a594" title="#12a594" aria-label="Color #12a594" aria-pressed="false"></button>
+      <button class="swatch" data-color="#3e8ef7" style="background:#3e8ef7" title="#3e8ef7" aria-label="Color #3e8ef7" aria-pressed="true"></button>
+      <button class="swatch" data-color="#8e6fd8" style="background:#8e6fd8" title="#8e6fd8" aria-label="Color #8e6fd8" aria-pressed="false"></button>
+      <button class="swatch" data-color="#e86aa8" style="background:#e86aa8" title="#e86aa8" aria-label="Color #e86aa8" aria-pressed="false"></button>
+      <label class="custom-color" title="Color wheel — pick any color" style="background:conic-gradient(#e5484d,#f2b33d,#46a758,#3e8ef7,#8e6fd8,#e5484d)"><input type="color" id="wheel-input" value="#3e8ef7" aria-label="Custom color" /></label>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Pastel</p>
+    <div class="row" id="swatches-pastel">
+      <button class="swatch" data-color="#f7a8b8" style="background:#f7a8b8" title="#f7a8b8" aria-label="Color #f7a8b8" aria-pressed="false"></button>
+      <button class="swatch" data-color="#fbc687" style="background:#fbc687" title="#fbc687" aria-label="Color #fbc687" aria-pressed="false"></button>
+      <button class="swatch" data-color="#f9e08a" style="background:#f9e08a" title="#f9e08a" aria-label="Color #f9e08a" aria-pressed="false"></button>
+      <button class="swatch" data-color="#a9dba8" style="background:#a9dba8" title="#a9dba8" aria-label="Color #a9dba8" aria-pressed="false"></button>
+      <button class="swatch" data-color="#a3d2e8" style="background:#a3d2e8" title="#a3d2e8" aria-label="Color #a3d2e8" aria-pressed="false"></button>
+      <button class="swatch" data-color="#bdb2ea" style="background:#bdb2ea" title="#bdb2ea" aria-label="Color #bdb2ea" aria-pressed="false"></button>
+      <button class="swatch" data-color="#e6c9f0" style="background:#e6c9f0" title="#e6c9f0" aria-label="Color #e6c9f0" aria-pressed="false"></button>
+      <button class="swatch" data-color="#f5f2ea" style="background:#f5f2ea" title="#f5f2ea" aria-label="Color #f5f2ea" aria-pressed="false"></button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Earth &amp; shades</p>
+    <div class="row" id="swatches-earth">
+      <button class="swatch" data-color="#d8d5cc" style="background:#d8d5cc" title="#d8d5cc" aria-label="Color #d8d5cc" aria-pressed="false"></button>
+      <button class="swatch" data-color="#9aa0a8" style="background:#9aa0a8" title="#9aa0a8" aria-label="Color #9aa0a8" aria-pressed="false"></button>
+      <button class="swatch" data-color="#565d66" style="background:#565d66" title="#565d66" aria-label="Color #565d66" aria-pressed="false"></button>
+      <button class="swatch" data-color="#23242a" style="background:#23242a" title="#23242a" aria-label="Color #23242a" aria-pressed="false"></button>
+      <button class="swatch" data-color="#5a4632" style="background:#5a4632" title="#5a4632" aria-label="Color #5a4632" aria-pressed="false"></button>
+      <button class="swatch" data-color="#8a5a2b" style="background:#8a5a2b" title="#8a5a2b" aria-label="Color #8a5a2b" aria-pressed="false"></button>
+      <button class="swatch" data-color="#6f7d4f" style="background:#6f7d4f" title="#6f7d4f" aria-label="Color #6f7d4f" aria-pressed="false"></button>
+      <button class="swatch" data-color="#4f6157" style="background:#4f6157" title="#4f6157" aria-label="Color #4f6157" aria-pressed="false"></button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Jewel &amp; deep</p>
+    <div class="row" id="swatches-jewel">
+      <button class="swatch" data-color="#0b3d91" style="background:#0b3d91" title="#0b3d91" aria-label="Color #0b3d91" aria-pressed="false"></button>
+      <button class="swatch" data-color="#7b1e3b" style="background:#7b1e3b" title="#7b1e3b" aria-label="Color #7b1e3b" aria-pressed="false"></button>
+      <button class="swatch" data-color="#0f766e" style="background:#0f766e" title="#0f766e" aria-label="Color #0f766e" aria-pressed="false"></button>
+      <button class="swatch" data-color="#b45309" style="background:#b45309" title="#b45309" aria-label="Color #b45309" aria-pressed="false"></button>
+      <button class="swatch" data-color="#6d28d9" style="background:#6d28d9" title="#6d28d9" aria-label="Color #6d28d9" aria-pressed="false"></button>
+      <button class="swatch" data-color="#be185d" style="background:#be185d" title="#be185d" aria-label="Color #be185d" aria-pressed="false"></button>
+      <button class="swatch" data-color="#164e63" style="background:#164e63" title="#164e63" aria-label="Color #164e63" aria-pressed="false"></button>
+      <button class="swatch" data-color="#3f6212" style="background:#3f6212" title="#3f6212" aria-label="Color #3f6212" aria-pressed="false"></button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Exact color</p>
+    <div class="hex-row" style="margin-top:0">
+      <span class="hex-preview" id="color-preview" title="Current color" style="background:#3e8ef7"></span>
+      <input class="hex-input" id="hex-input" type="text" value="#3E8EF7" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Color hex code" />
+      <button class="chip" id="btn-set-hex">Set color</button>
+    </div>
+    </section>
+    <p class="counts" id="color-status" style="margin-top:8px">Four sets above, plus the rainbow circle in Bright — the color wheel, any color you want. You can also type a hex code and tap Set color. Picking a color recolors the selected part and sets the pen and new shapes to it.</p>
+  </div>
+
+  <div class="tray from-left" id="tray-pen" role="group" aria-label="Pen settings">
+    <p class="tray-title">Pen</p>
+    <section class="subcat">
+      <p class="subcat-title">Brush</p>
+      <div class="slider-row">
+        <label for="brush">Thick</label>
+        <input type="range" id="brush" min="2" max="14" value="5" />
+        <span class="val" id="brush-val"></span>
+      </div>
+      <div class="slider-row">
+        <label for="pen-height">Height</label>
+        <input type="range" id="pen-height" min="0" max="1000" value="1" />
+        <span class="val" id="pen-height-val"></span>
+      </div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Draw plane</p>
+      <div class="orb-row">
+        <button class="orb" id="btn-air" aria-pressed="false" aria-label="Air plane — draw facing you">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 12h18M12 5v14" stroke-dasharray="3 3"/></svg></span>
+          <span class="orb-label">Air plane</span><span class="tip">Air plane — draw facing you</span>
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <div class="tray from-left" id="tray-shapes" role="group" aria-label="Add a shape">
+    <p class="tray-title">Add a shape</p>
+    <section class="subcat">
+      <p class="subcat-title">Shapes</p>
+      <div class="orb-row" id="shapes"></div>
+    </section>
+    <section class="subcat">
+      <p class="subcat-title">Placement</p>
+      <div class="slider-row">
+        <label for="spawn-height">Height</label>
+        <input type="range" id="spawn-height" min="0" max="1000" value="9" />
+        <span class="val" id="spawn-height-val">0.9</span>
+      </div>
+      <p class="counts" style="margin-top:2px">New shapes appear at this height</p>
+    </section>
+  </div>
+
+  <div class="tray from-right" id="tray-mannequin" role="group" aria-label="Mannequins">
+    <p class="tray-title">Mannequins — add as many as you like</p>
+    <section class="subcat">
+    <p class="subcat-title">Poses</p>
+    <div class="orb-row">
+      <button class="orb" data-mannequin="stand" aria-label="Add standing mannequin">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="4.5" r="2.2"/><path d="M12 7v6M8 9.5h8M12 13l-2.6 7M12 13l2.6 7"/></svg></span>
+        <span class="orb-label">Standing</span><span class="tip">Add a standing mannequin</span>
+      </button>
+      <button class="orb" data-mannequin="wave" aria-label="Add waving mannequin">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="5" r="2.2"/><path d="M11 7.5V13M8 10h3M11 13l-2.4 7M11 13l2.4 7M14 9l3.5-4"/></svg></span>
+        <span class="orb-label">Waving</span><span class="tip">Add a waving mannequin</span>
+      </button>
+      <button class="orb" data-mannequin="walk" aria-label="Add walking mannequin">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13" cy="4.5" r="2.2"/><path d="M13 7l-1 5 3 3v5M12 12l-3.5 2L6 20M12.5 8.5 9 10M12.8 8.8l2.7 1.7"/></svg></span>
+        <span class="orb-label">Walking</span><span class="tip">Add a walking mannequin</span>
+      </button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Bring in your own</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-import-mannequin" aria-label="Import model files (.glb, .gltf, .obj, .stl, .ply)">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10M8 9l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
+        <span class="orb-label">Import model</span><span class="tip">Import model files (.glb, .gltf, .obj, .stl, .ply)…</span>
+      </button>
+    </div>
+    </section>
+    <p class="counts" style="margin-top:6px">Pick one or several model files at once — .glb, .gltf, .obj, .stl, or .ply (include the .mtl beside an .obj and its colors come with it) — each comes in as its own movable part.</p>
+    <section class="subcat">
+    <p class="subcat-title">Locomotion — imports can walk</p>
+    <p class="counts" style="margin-top:0">Every import gets locomotion: select it and open the <b>Selected</b> sphere → <b>Motion</b>. A <b>rigged</b> .glb/.gltf (one that carries a skeleton and animation clips) plays its own clips with its own bones. An <b>unrigged</b> file (.obj, .stl, .ply, or a .glb with no skeleton/clips) has nothing to bend, so it walks whole-body instead — bob, sway and travel — and the Motion section says plainly which kind you have. Built-in mannequins walk too: their arms and legs are separate pieces, so the walk swings them as it goes.</p>
+    </section>
+  </div>
+
+  <div class="tray from-right" id="tray-flag" role="group" aria-label="Flag Canvas — by file">
+    <p class="tray-title">Flag Canvas — by file</p>
+    <section class="subcat">
+    <p class="subcat-title">Bring in</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-import-flag" aria-label="Bring in a flag from Flag Canvas">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/></svg></span>
+        <span class="orb-label">Bring in flag</span><span class="tip">Bring in a flag from Flag Canvas…</span>
+      </button>
+    </div>
+    </section>
+    <p class="counts" style="margin-top:6px; max-width:340px">Flag Canvas stays its own tool — Mesh Maker only takes its files. Bring in its export (.json), a model file (.glb, .gltf, .obj, .stl, .ply), or the flag's image: it lands as a part you can move, resize, rotate, save, and export.</p>
+  </div>
+
+  <div class="tray from-right" id="tray-tattesh" role="group" aria-label="Tattesh — by file">
+    <p class="tray-title">Tattesh</p>
+    <section class="subcat">
+    <p class="subcat-title">Studio — cut, clean &amp; wrap</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-open-studio" aria-label="Open Tattesh Studio">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8 20 19M8.2 16.2 20 5"/></svg></span>
+        <span class="orb-label">Studio</span><span class="tip">Tattesh Studio — cut by finger route or shape, remove background, draw, erase, lettering, looks, wrap</span>
+      </button>
+      <button class="orb" id="btn-bg-remove" aria-label="Remove background from the selected part's tattoo or wrap">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7Z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8Z"/></svg></span>
+        <span class="orb-label">Remove BG</span><span class="tip">Remove background — the selected part's tattoo or wrap</span>
+      </button>
+      <button class="orb" id="btn-dip" aria-label="Dip the selected part in the flag canvas">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/></svg></span>
+        <span class="orb-label">Dip in flag</span><span class="tip">Dip — wrap the selected part in the flag canvas's image, hydrographic style</span>
+      </button>
+    </div>
+    <div class="slider-row">
+      <label for="tattesh-bg-tol">BG cut</label>
+      <input type="range" id="tattesh-bg-tol" min="10" max="160" value="70" />
+      <span class="val" id="tattesh-bg-tol-val">70</span>
+    </div>
+    <p class="counts" style="margin-top:2px">BG cut = how hard Remove background bites into the corner colour. The Studio is the full Tattesh bench, built in: cut along your finger's route (loop or line, on finger lift) or with a shape — rectangle, circle, triangle, diamond, star — plus draw, erase, lettering, ink looks, and a tray to park cut pieces in.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Bring in</p>
+    <div class="orb-row">
+      <button class="orb btn-import-tattesh" aria-label="Import from Tattesh">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z"/></svg></span>
+        <span class="orb-label">Import</span><span class="tip">Import from Tattesh…</span>
+      </button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Send out</p>
+    <div class="orb-row">
+      <button class="orb btn-export-tattesh-scene" aria-label="Send scene to Tattesh (.json)">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13V3M8 7l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
+        <span class="orb-label">Send scene</span><span class="tip">Send scene to Tattesh (.json)</span>
+      </button>
+    </div>
+    </section>
+    <p class="counts" style="margin-top:6px; max-width:340px">The Tattesh bench lives here now — the Studio cuts, cleans, and wraps tattoo art without leaving Mesh Maker. Files still travel both ways too: bring in a full-body tattoo set (.json) and each tattoo lands on the part it was made for; send the scene out and Tattesh picks the parts and tattoos back up.</p>
+    <p class="counts" id="tattesh-status" style="margin-top:2px"></p>
+  </div>
+
+  <div class="tray from-right" id="tray-files" role="group" aria-label="Save, load and export">
+    <p class="tray-title">Scene files</p>
+    <section class="subcat">
+    <p class="subcat-title">Scene file</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-save" aria-label="Save scene (.json)">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></span>
+        <span class="orb-label">Save .json</span><span class="tip">Save scene (.json)</span>
+      </button>
+      <button class="orb" id="btn-load" aria-label="Load a scene or import a model">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M12 3v10M8 9l4 4 4-4"/></svg></span>
+        <span class="orb-label">Load / Import</span><span class="tip">Load / Import — scene .json, or a model: .glb, .gltf, .obj, .stl, .ply…</span>
+      </button>
+    </div>
+    <div class="file-name-row">
+      <label for="scene-name">File name</label>
+      <input class="file-name-input" id="scene-name" type="text" value="mesh-maker-scene.json" spellcheck="false" autocomplete="off" aria-label="Scene file name — Save uses this name" />
+    </div>
+    <p class="counts" id="scene-name-status" style="margin-top:4px">New scene — Save will use this name. Loading a file fills it in for you.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Autosave</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-autosave-toggle" aria-pressed="true" aria-label="Autosave on or off">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 7v5l3 2"/></svg></span>
+        <span class="orb-label" id="autosave-toggle-label">Autosave on</span><span class="tip">Autosave — keeps your scene in this browser as you work</span>
+      </button>
+      <button class="orb" id="btn-autosave-now" aria-label="Autosave now">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/><path d="m9.5 12.5 2 2 3.5-4"/></svg></span>
+        <span class="orb-label">Save now</span><span class="tip">Autosave now</span>
+      </button>
+      <button class="orb" id="btn-autosave-restore" aria-label="Restore autosave">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg></span>
+        <span class="orb-label">Restore</span><span class="tip">Bring back the autosaved scene</span>
+      </button>
+      <button class="orb danger" id="btn-autosave-clear" aria-label="Clear autosave">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></span>
+        <span class="orb-label">Clear</span><span class="tip">Forget the autosaved scene</span>
+      </button>
+    </div>
+    <p class="counts" id="autosave-status" style="margin-top:4px">Autosave is on — your scene is kept in this browser as you work, and comes back on its own if the page closes or reloads. Save .json above still downloads a file you can keep anywhere.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Export — all formats</p>
+    <div class="row" role="group" aria-label="Export format" style="margin-bottom:8px">
+      <button class="chip export-fmt" data-fmt="glb" aria-pressed="true">.glb</button>
+      <button class="chip export-fmt" data-fmt="gltf" aria-pressed="false">.gltf</button>
+      <button class="chip export-fmt" data-fmt="obj" aria-pressed="false">.obj</button>
+      <button class="chip export-fmt" data-fmt="stl" aria-pressed="false">.stl</button>
+      <button class="chip export-fmt" data-fmt="ply" aria-pressed="false">.ply</button>
+    </div>
+    <div class="orb-row">
+      <button class="orb btn-export-sel" aria-label="Export selected">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/><path d="M12 22V12M12 12 3 7M12 12l9-5"/></svg></span>
+        <span class="orb-label">Export part</span><span class="tip">Export selected</span>
+      </button>
+      <button class="orb" id="btn-export-scene" aria-label="Export whole scene">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg></span>
+        <span class="orb-label">Export all</span><span class="tip">Export whole scene</span>
+      </button>
+    </div>
+    <p class="counts" id="io-status" style="margin-top:4px"></p>
+    </section>
+    <p class="counts" style="margin-top:6px; max-width:340px">Load / Import takes a Mesh Maker scene (.json), a model (.glb, .gltf, .obj, .stl, or .ply — include the .mtl beside an .obj and its colors come with it), a Flag Canvas export, or a Tattesh file, and brings each one in the right way. Save .json keeps the whole scene — every shape, stroke, mannequin, tattoo, and lock — under the file name above; loading a scene fills that name in, so saving it again needs no retyping. Export writes the selected part or the whole scene in the format picked above (.obj also downloads its .mtl materials file). A model exported again in the format it came in goes back out as its original file, untouched.</p>
+    <div class="counts" id="counts">0 objects</div>
+  </div>
+
+  <div class="tray from-right" id="tray-selected" role="group" aria-label="Selected object">
+    <section class="subcat">
+    <p class="subcat-title">Selection</p>
+    <img class="sel-thumb" id="sel-thumb" alt="Color preview of the selected part" />
+    <p class="sel-name" id="sel-name">Selected</p>
+    <p class="sel-meta" id="sel-meta"></p>
+    <p class="counts" id="sel-count" style="margin:0 0 8px"></p>
+    <div class="row">
+      <button class="chip" id="sel-all">Select all parts</button>
+      <button class="chip" id="sel-none">Clear selection</button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Lock — keep it in place</p>
+    <div class="row">
+      <span class="lock-pill" id="lock-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span id="lock-pill-text">Not locked</span></span>
+    </div>
+    <div class="row">
+      <button class="chip" id="lock-toggle" aria-pressed="false">Lock selected</button>
+      <button class="chip" id="lock-all">Lock all parts</button>
+      <button class="chip" id="unlock-all">Unlock all</button>
+    </div>
+    <p class="counts" id="lock-status" style="margin-top:2px">A locked part stays put: it can't be dragged, nudged, resized, turned, recolored, erased, or deleted until you unlock it. You can still select it, duplicate it, and export it. Press L to lock or unlock the selection.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Height</p>
+    <div class="slider-row">
+      <label for="sel-height">Height</label>
+      <input type="range" id="sel-height" min="0" max="1000" value="8" />
+      <span class="val" id="sel-height-val">0.8</span>
+    </div>
+    <div class="row">
+      <input class="num-input" type="number" id="sel-height-num" min="0" max="100" step="0.1" value="0.8" aria-label="Exact height" />
+      <button class="chip" id="sel-height-set">Set height</button>
+      <button class="chip" id="sel-ground">Sit on ground</button>
+    </div>
+    <div class="row">
+      <button class="chip" data-h="0.5">0.5</button>
+      <button class="chip" data-h="1">1</button>
+      <button class="chip" data-h="2">2</button>
+      <button class="chip" data-h="3">3</button>
+      <button class="chip" data-h="4">4</button>
+      <button class="chip" data-h="10">10</button>
+      <button class="chip" data-h="25">25</button>
+      <button class="chip" data-h="50">50</button>
+      <button class="chip" data-h="100">100</button>
+    </div>
+    <p class="counts" style="margin-top:2px">Heights run 0–100 now — slide, tap a preset, or type any height up to 100 and tap Set height.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Precision move — touchpad &amp; arrow keys</p>
+    <div class="row">
+      <span class="pos-lab">X</span>
+      <input class="num-input pos-num" type="number" id="sel-x-num" step="0.01" value="0.00" aria-label="Exact X position" />
+      <span class="pos-lab">Z</span>
+      <input class="num-input pos-num" type="number" id="sel-z-num" step="0.01" value="0.00" aria-label="Exact Z position" />
+      <button class="chip" id="sel-pos-set">Set position</button>
+    </div>
+    <div class="row">
+      <span class="pos-lab">Step</span>
+      <button class="chip" data-step="0.01" aria-pressed="false">0.01</button>
+      <button class="chip" data-step="0.05" aria-pressed="true">0.05</button>
+      <button class="chip" data-step="0.1" aria-pressed="false">0.1</button>
+      <button class="chip" data-step="0.25" aria-pressed="false">0.25</button>
+      <button class="chip" data-step="1" aria-pressed="false">1</button>
+    </div>
+    <div class="nudge-pad" role="group" aria-label="Nudge pad">
+      <span></span>
+      <button class="chip" id="nudge-fwd" aria-label="Nudge forward">↑ Fwd</button>
+      <span></span>
+      <button class="chip" id="nudge-up" aria-label="Nudge up by one step">Raise</button>
+      <button class="chip" id="nudge-left" aria-label="Nudge left">← Left</button>
+      <button class="chip" id="nudge-back" aria-label="Nudge back">↓ Back</button>
+      <button class="chip" id="nudge-right" aria-label="Nudge right">Right →</button>
+      <button class="chip" id="nudge-down" aria-label="Nudge down by one step">Lower</button>
+    </div>
+    <p class="counts" style="margin-top:2px">Arrow keys nudge by the step (<span id="nudge-step-val">0.05</span>), in the direction you're facing — left is always screen-left. Shift+Arrow = extra fine (÷5) · Alt+Arrow = bigger (×5) · Page Up / Page Down raise &amp; lower. Hold Shift while dragging for a slow, fine drag.</p>
+    <div class="row">
+      <button class="chip" id="sel-up">↑ Raise</button>
+      <button class="chip" id="sel-down">↓ Lower</button>
+      <button class="chip" id="sel-rot">⟳ Turn 30°</button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Rotate — all three directions</p>
+    <div class="slider-row">
+      <label for="rot-y">Turn</label>
+      <input type="range" id="rot-y" min="-180" max="180" step="1" value="0" />
+      <span class="val" id="rot-y-val">0°</span>
+    </div>
+    <div class="row">
+      <button class="chip" data-rot="y:-45">⟲ Turn left 45°</button>
+      <button class="chip" data-rot="y:45">Turn right 45° ⟳</button>
+      <button class="chip" data-rot="y:180">Face the other way 180°</button>
+    </div>
+    <div class="slider-row">
+      <label for="rot-x">Tilt ↕</label>
+      <input type="range" id="rot-x" min="-180" max="180" step="1" value="0" />
+      <span class="val" id="rot-x-val">0°</span>
+    </div>
+    <div class="row">
+      <button class="chip" data-rot="x:-15">Tilt back 15°</button>
+      <button class="chip" data-rot="x:15">Tilt forward 15°</button>
+    </div>
+    <div class="slider-row">
+      <label for="rot-z">Lean ↔</label>
+      <input type="range" id="rot-z" min="-180" max="180" step="1" value="0" />
+      <span class="val" id="rot-z-val">0°</span>
+    </div>
+    <div class="row">
+      <button class="chip" data-rot="z:-15">Lean left 15°</button>
+      <button class="chip" data-rot="z:15">Lean right 15°</button>
+      <button class="chip" id="sel-rot-reset">Straighten (0°)</button>
+    </div>
+    <p class="counts" style="margin-top:2px">Turn = spin in place · Tilt = forward/back · Lean = side to side. Applies to every selected part.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Resize &amp; copy</p>
+    <div class="row">
+      <button class="chip" id="sel-grow">＋ Bigger</button>
+      <button class="chip" id="sel-shrink">－ Smaller</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-wide">↔ Wider</button>
+      <button class="chip" id="sel-narrow">→← Narrower</button>
+      <button class="chip" id="sel-tall">↕ Taller</button>
+      <button class="chip" id="sel-short">⇅ Shorter</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-dupe">Duplicate</button>
+      <button class="chip danger" id="sel-delete">Delete</button>
+    </div>
+    <div class="row">
+      <button class="chip btn-export-sel">Export selected</button>
+    </div>
+    </section>
+    <section class="subcat" id="subcat-loco">
+    <p class="subcat-title">Motion — locomotion</p>
+    <p class="rig-note" id="loco-rig-note">Select a part to see how it can move.</p>
+    <div class="row">
+      <button class="chip" id="loco-play" aria-pressed="false">▶ Play locomotion</button>
+      <button class="chip" id="loco-stop">■ Stop &amp; reset pose</button>
+    </div>
+    <div class="row" role="group" aria-label="Locomotion travel">
+      <button class="chip loco-mode" data-loco-mode="idle" aria-pressed="true">Idle sway</button>
+      <button class="chip loco-mode" data-loco-mode="inplace" aria-pressed="false">Walk in place</button>
+      <button class="chip loco-mode" data-loco-mode="circle" aria-pressed="false">Walk a circle</button>
+    </div>
+    <div id="loco-clips-wrap" hidden>
+      <p class="set-label">Animation clips in this file — tap one to play it</p>
+      <div class="loco-clip-row" id="loco-clips"></div>
+    </div>
+    <div class="slider-row">
+      <label for="loco-speed">Speed</label>
+      <input type="range" id="loco-speed" min="25" max="250" value="100" />
+      <span class="val" id="loco-speed-val">1.0×</span>
+    </div>
+    <p class="counts" id="loco-status" style="margin-top:2px">Locomotion plays in the scene and saves with the part — reopen the scene and a walking part is still set to walk. Dragging a part while it walks is fine: it keeps walking from where you put it.</p>
+    </section>
+    <section class="subcat" id="subcat-cut3d">
+    <p class="subcat-title">Cut — split this part in two</p>
+    <p class="counts" style="margin-top:0">Works on objects and creatures alike — shapes, mannequins, imports, strokes. Draw the exact curve you mean across the selected part: a loop cuts that piece out, a line right across splits it in two. The cut follows your finger exactly — no boxes, no straightening — and lands when your finger lifts.</p>
+    <div class="row">
+      <button class="chip" id="sel-cut-start">✂ Cut selected — draw the path</button>
+      <button class="chip" id="sel-cut-join">Put back together (undo cut)</button>
+    </div>
+    <p class="counts" id="cut-status" style="margin-top:2px">Both cut pieces stay in the scene as their own parts: select them, move them apart, recolor or delete one — or put the part back together whole with Undo. A cut creature or rigged import becomes still pieces: the skeleton and clips stay with the uncut original, so Undo is the way back to a walking version.</p>
+    </section>
+    <section class="subcat" id="subcat-tattoo">
+    <p class="subcat-title" id="subcat-tattoo-title">Tattoo — Tattesh, by file</p>
+    <div id="tattoo-focus-note" hidden>
+      <p class="counts" style="margin:0 0 6px">Tattoo focus is on: every other part is ghosted back and locked out — it can't be picked, dragged, or erased — until you reselect from the HUD. The tools in this section are the tattoo workflow, in order: open the Studio, add the art, clean its background, wrap it, send it out.</p>
+      <div class="row">
+        <button class="chip" id="sel-tattoo-release">Release lock-out — work on everything</button>
+      </div>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-tattoo-add">Add tattoo (image)…</button>
+      <button class="chip" id="sel-tattoo-remove">Remove tattoo</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-studio-open">Tattesh Studio…</button>
+      <button class="chip" id="sel-bg-remove">✦ Remove background</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-tattesh-import">Import from Tattesh…</button>
+      <button class="chip" id="sel-tattesh-wrap">Wrap full-body tattoo (image)…</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-tattesh-unwrap">Remove full-body wrap</button>
+    </div>
+    <div class="row">
+      <button class="chip" id="sel-export-part-tattesh">Export this part for Tattesh (.json)</button>
+        <button id="sel-save-part" class="wide-btn" type="button">Save part<span class="tip">Save the selected part as a .json part file</span></button>
+      <button class="chip" id="sel-export-tattoos-tattesh">Export its tattoos to Tattesh (.json)</button>
+    </div>
+    <p class="counts" style="margin-top:2px">By file only: import puts a Tattesh full-body set or wrap on this part; export sends the part and its tattoos back to Tattesh. Tattoos and wraps save, load, and export (.glb) with the part.</p>
+    <p class="counts" id="sel-tattesh-status" style="margin-top:2px"></p>
+    </section>
+  </div>
+
+  <div class="tray from-right" id="tray-view" role="group" aria-label="View and scene">
+    <p class="tray-title">View</p>
+    <section class="subcat">
+    <p class="subcat-title">Walk around</p>
+    <div class="orb-row">
+      <button class="orb" data-swing="45" aria-label="Walk around — one step to the left (hold to keep walking)">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></span>
+        <span class="orb-label">Around ‹</span><span class="tip">Walk around to the left — tap for a step, hold to keep walking</span>
+      </button>
+      <button class="orb" data-swing="180" aria-label="Walk around to the other side">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg></span>
+        <span class="orb-label">Other side</span><span class="tip">Walk around to the other side — one glide, straight round the back</span>
+      </button>
+      <button class="orb" data-swing="-45" aria-label="Walk around — one step to the right (hold to keep walking)">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v5h-5"/></svg></span>
+        <span class="orb-label">› Around</span><span class="tip">Walk around to the right — tap for a step, hold to keep walking</span>
+      </button>
+    </div>
+    <div class="orb-row">
+      <button class="orb" data-stepwalk="1" aria-label="Step forward — walk toward where you are looking">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>
+        <span class="orb-label">Step in</span><span class="tip">Step in — walk toward where you're looking</span>
+      </button>
+      <button class="orb" data-stepwalk="-1" aria-label="Step back — walk away from where you are looking">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></span>
+        <span class="orb-label">Step back</span><span class="tip">Step back — walk away from where you're looking</span>
+      </button>
+    </div>
+    <p class="counts" style="margin-top:2px">The same Around / Other side bar sits under the scene in every tool, so you never have to open this tray just to get round the back. Keys: W A S D walk, Q / E step around, arrow keys walk when nothing is selected.</p>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Camera &amp; grid</p>
+    <div class="orb-row">
+      <button class="orb" id="btn-view" aria-label="Reset view">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span>
+        <span class="orb-label">Reset view</span><span class="tip">Reset view</span>
+      </button>
+      <button class="orb" id="btn-flip-view" aria-label="See the back">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg></span>
+        <span class="orb-label">Other side</span><span class="tip">Other side — glide the camera round to the back (tap again to come back)</span>
+      </button>
+      <button class="orb" id="btn-grid" aria-pressed="true" aria-label="Grid">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/><rect x="3" y="3" width="18" height="18" rx="1"/></svg></span>
+        <span class="orb-label">Grid</span><span class="tip">Grid on / off</span>
+      </button>
+    </div>
+    </section>
+    <section class="subcat">
+    <p class="subcat-title">Clear scene</p>
+    <div class="orb-row">
+      <button class="orb danger" id="btn-clear" aria-label="Clear all">
+        <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></span>
+        <span class="orb-label">Clear all</span><span class="tip">Clear all — undo brings it back</span>
+      </button>
+    </div>
+    </section>
+    <p class="counts" style="margin-top:6px">Save, load &amp; export live in the Files sphere · Tattesh lives in its own sphere · Rails in the way? Tap Hide HUD at the bottom (or press H) to clear them, and leave them alone a few seconds and they fade back on their own · Tray covering your build? It now slides the build into the clear while it's open — and Peek at build (bottom, or press P) ghosts the tray away without closing it · The Around bar under the scene stays up even with the HUD hidden, so you can always walk round the back</p>
+  </div>
+
+  <!-- Sphere rails: Create & Edit down the left edge, Scene & Parts down the right -->
+  <nav class="rail rail-left" aria-label="Create and edit controls">
+    <span class="rail-tag" aria-hidden="true">Create</span>
+    <button class="sphere" id="btn-undo" disabled aria-label="Undo" title="Undo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 0 14h-3"/></svg>
+      <span class="tip">Undo</span>
+    </button>
+    <button class="sphere" id="btn-redo" disabled aria-label="Redo" title="Redo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9h-9a7 7 0 0 0 0 14h3"/></svg>
+      <span class="tip">Redo</span>
+    </button>
+    <button class="sphere" data-tray="tray-tools" aria-label="Tools" title="Tools">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7Z"/></svg>
+      <span class="tip">Tools</span><span class="dot"></span>
+    </button>
+    <button class="sphere color-face" data-tray="tray-color" aria-label="Color" title="Color">
+      <span class="face" id="color-face"></span>
+      <span class="tip">Color</span>
+    </button>
+    <button class="sphere" data-tray="tray-pen" aria-label="Pen settings" title="Pen settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      <span class="tip">Pen</span>
+    </button>
+    <button class="sphere" data-tray="tray-shapes" aria-label="Add a shape" title="Add a shape">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>
+      <span class="tip">Shapes</span>
+    </button>
+  </nav>
+  <nav class="rail rail-right" aria-label="Scene and parts controls">
+    <span class="rail-tag" aria-hidden="true">Scene</span>
+    <button class="sphere" data-tray="tray-mannequin" aria-label="Mannequins" title="Mannequins">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="4.5" r="2.2"/><path d="M12 7v6M8 9.5h8M12 13l-2.6 7M12 13l2.6 7"/></svg>
+      <span class="tip">Mannequins</span>
+    </button>
+    <button class="sphere" data-tray="tray-flag" aria-label="Flag Canvas — by file" title="Flag Canvas — by file">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/></svg>
+      <span class="tip">Flag Canvas</span>
+    </button>
+    <button class="sphere" data-tray="tray-tattesh" aria-label="Tattesh — by file" title="Tattesh — by file">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11Z"/></svg>
+      <span class="tip">Tattesh</span>
+    </button>
+    <button class="sphere" id="sphere-files" data-tray="tray-files" aria-label="Save, load and export" title="Save, load and export">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+      <span class="tip">Files</span><span class="dot"></span>
+    </button>
+    <button class="sphere hidden" id="sphere-selected" data-tray="tray-selected" aria-label="Selected object controls" title="Selected object">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+      <span class="tip">Selected</span><span class="dot"></span>
+    </button>
+    <button class="sphere" data-tray="tray-view" aria-label="View options" title="View options">
+      <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      <span class="tip">View</span>
+    </button>
+  </nav>
+
+  <div id="walk-bar" role="group" aria-label="Walk around the scene">
+    <button class="walk-btn" data-swing="45" aria-label="Walk around — one step to the left (hold to keep walking)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+      <span>Around</span>
+    </button>
+    <button class="walk-btn main" data-swing="180" aria-label="Walk around to the other side">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>
+      <span>Other side</span>
+    </button>
+    <button class="walk-btn" data-swing="-45" aria-label="Walk around — one step to the right (hold to keep walking)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v5h-5"/></svg>
+      <span>Around</span>
+    </button>
+  </div>
+
+  <button id="hud-toggle" aria-pressed="false" aria-label="Hide HUD" title="Hide HUD — clear the rails out of the way (H)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    <span id="hud-toggle-label">Hide HUD</span>
+  </button>
+
+  <button id="peek-toggle" aria-pressed="false" aria-label="Peek at build" title="Peek — ghost the open tray so you can see the parts and shapes behind it (P)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    <span id="peek-toggle-label">Peek at build</span>
+  </button>
+
+  <!-- Tattesh Studio: the Tattesh bench, built into Mesh Maker -->
+  <div id="tattesh-studio" role="dialog" aria-label="Tattesh Studio" hidden>
+    <div class="ts-head">
+      <span class="ts-title">Tattesh Studio</span>
+      <span class="ts-target" id="ts-target">Target part: none selected</span>
+      <button class="chip" id="ts-undo">↩ Undo</button>
+      <button class="chip" id="ts-redo">↪ Redo</button>
+      <button class="chip" id="ts-close">Done</button>
+    </div>
+    <div class="ts-tools" role="group" aria-label="Studio tools">
+      <button class="chip ts-tool" data-tstool="move" aria-pressed="true">✥ Move</button>
+      <button class="chip ts-tool" data-tstool="draw" aria-pressed="false">✎ Draw</button>
+      <button class="chip ts-tool" data-tstool="erase" aria-pressed="false">⌫ Erase</button>
+      <button class="chip ts-tool" data-tstool="cut" aria-pressed="false">✂ Cut</button>
+    </div>
+    <div class="ts-tools" id="ts-cut-shapes" role="group" aria-label="Cut shape" hidden>
+      <span class="ts-cut-label">Cut with:</span>
+      <button class="chip ts-cutshape" data-shape="freehand" aria-pressed="true">✎ Finger route</button>
+      <button class="chip ts-cutshape" data-shape="rect" aria-pressed="false">▭ Rectangle</button>
+      <button class="chip ts-cutshape" data-shape="ellipse" aria-pressed="false">◯ Circle</button>
+      <button class="chip ts-cutshape" data-shape="triangle" aria-pressed="false">△ Triangle</button>
+      <button class="chip ts-cutshape" data-shape="diamond" aria-pressed="false">◇ Diamond</button>
+      <button class="chip ts-cutshape" data-shape="star" aria-pressed="false">☆ Star</button>
+    </div>
+    <div id="ts-stage-wrap">
+      <canvas id="ts-stage"></canvas>
+      <div id="ts-empty">Bring in an image, pull the selected part's tattoo in, or add lettering — then cut it, clean its background, and send it onto a part.</div>
+    </div>
+    <div class="ts-panel">
+      <p class="ts-sec">Bring in</p>
+      <div class="row">
+        <button class="chip" id="ts-add-image">Image…</button>
+        <button class="chip" id="ts-pull-part">From selected part</button>
+        <input class="ts-text-input" id="ts-text" type="text" placeholder="Lettering…" aria-label="Lettering text" />
+        <button class="chip" id="ts-add-text">Add lettering</button>
+      </div>
+      <p class="ts-sec">Piece</p>
+      <p id="ts-piece-name">No piece selected — tap a piece on the stage.</p>
+      <div class="row">
+        <button class="chip" id="ts-dup">Duplicate</button>
+        <button class="chip" id="ts-flip-h">Flip ↔</button>
+        <button class="chip" id="ts-flip-v">Flip ↕</button>
+        <button class="chip" id="ts-centre">Centre it</button>
+        <button class="chip" id="ts-putback">Put back</button>
+        <button class="chip" id="ts-reset">Reset piece</button>
+      </div>
+      <div class="row">
+        <button class="chip" id="ts-bigger">＋ Bigger</button>
+        <button class="chip" id="ts-smaller">－ Smaller</button>
+        <button class="chip" id="ts-to-tray">Put in tray</button>
+        <button class="chip danger" id="ts-delete">Delete</button>
+      </div>
+      <div class="slider-row">
+        <label for="ts-brush-size">Brush</label>
+        <input type="range" id="ts-brush-size" min="2" max="40" value="10" />
+        <span class="val" id="ts-brush-size-val">10</span>
+        <label for="ts-brush-color" style="width:auto">Colour</label>
+        <input type="color" id="ts-brush-color" value="#23242a" aria-label="Brush and lettering colour" style="width:44px; min-height:44px; padding:2px; background:none; border:1px solid var(--line); border-radius:10px" />
+      </div>
+      <p class="ts-sec">Background</p>
+      <div class="slider-row">
+        <label for="ts-bg-tol">BG cut</label>
+        <input type="range" id="ts-bg-tol" min="10" max="160" value="70" />
+        <span class="val" id="ts-bg-tol-val">70</span>
+      </div>
+      <div class="row">
+        <button class="chip" id="ts-bg-remove">✦ Remove background (selected piece)</button>
+      </div>
+      <p class="ts-sec">Look</p>
+      <div class="row">
+        <button class="chip ts-look" data-look="full">Full colour</button>
+        <button class="chip ts-look" data-look="black">Black ink</button>
+        <button class="chip ts-look" data-look="stencil">Stencil outline</button>
+        <button class="chip ts-look" data-look="invert">Inverted</button>
+      </div>
+      <div class="slider-row">
+        <label for="ts-opacity">Opacity</label>
+        <input type="range" id="ts-opacity" min="10" max="100" value="100" />
+        <span class="val" id="ts-opacity-val">100%</span>
+      </div>
+      <div class="slider-row">
+        <label for="ts-dark">Darken</label>
+        <input type="range" id="ts-dark" min="0" max="90" value="0" />
+        <span class="val" id="ts-dark-val">0%</span>
+      </div>
+      <p class="ts-sec">Send out</p>
+      <div class="row">
+        <button class="chip" id="ts-place">Place on part</button>
+        <button class="chip" id="ts-wrap">Wrap part</button>
+        <button class="chip" id="ts-flag">Add as flag part</button>
+        <button class="chip" id="ts-png">Download PNG</button>
+      </div>
+      <p id="ts-status" role="status"></p>
+    </div>
+    <div class="ts-tray">
+      <p class="ts-sec" style="margin-top:0">Pieces tray — tap one to bring it back</p>
+      <div class="ts-tray-list" id="ts-tray-list"></div>
+    </div>
+  </div>
+
+  <div id="err" role="alert"></div>
+  <input type="file" id="file-load" accept=".json,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.mtl,application/json,model/gltf-binary,model/gltf+json" multiple style="display:none" />
+  <input type="file" id="file-mannequin" accept=".glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.mtl,model/gltf-binary,model/gltf+json" multiple style="display:none" />
+  <input type="file" id="file-flag" accept=".json,.glb,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.png,.jpg,.jpeg,.webp,application/json,model/gltf-binary,image/*" multiple style="display:none" />
+  <input type="file" id="file-tattoo" accept=".png,.jpg,.jpeg,.webp,image/*" style="display:none" />
+  <input type="file" id="file-tattesh" accept=".json,.png,.jpg,.jpeg,.webp,application/json,image/*" style="display:none" />
+  <input type="file" id="file-studio-image" accept=".png,.jpg,.jpeg,.webp,image/*" style="display:none" />
+</div>
+
+<script src="data:application/javascript;base64,{{THREE_B64}}"></script>
+<script>{{APP_JS}}</script>
+{{LIBRARY}}
+</body>
+</html>
