@@ -2581,18 +2581,24 @@
     var mtlReady = mtlFile ? mtlFile.text().catch(function(){ return null; }) : Promise.resolve(null);
     return mtlReady.then(function(mtlText){
       var placed = 0;
+      var placedGroups = [];
       var chain = Promise.resolve();
       files.forEach(function(f){
         if (/\.mtl$/i.test(f.name)) return;
         chain = chain.then(function(){
           return f.arrayBuffer().then(function(buf){
             return importModelBuffer(buf, f.name, bufToB64(buf), mtlText);
-          }).then(function(g){ if (g){ placeImported(g); placed++; } })
+          }).then(function(g){ if (g){ placeImported(g); placedGroups.push(g); placed++; } })
           .catch(function(){ showErr('Could not read "' + f.name + '".'); });
         });
       });
       return chain.then(function(){
-        if (placed) ioStatus('Imported ' + placed + (placed === 1 ? ' model' : ' models') + ' — each is its own movable part now.');
+        if (placed){
+          // A multi-import lands as one selection, so every new part is
+          // visibly counted and movable together right away.
+          if (placedGroups.length > 1) setSelection(placedGroups.slice(), placedGroups[placedGroups.length - 1]);
+          ioStatus('Imported ' + placed + (placed === 1 ? ' model' : ' models') + ' — each is its own movable part now.');
+        }
         return placed;
       });
     });
