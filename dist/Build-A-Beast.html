@@ -1095,6 +1095,7 @@
     </div>
     <div class="row">
       <button class="chip" id="sel-tattoo-add">Add tattoo (image)…</button>
+        <button id="sel-tattoo-import-direct" class="wide-btn" type="button">Import tat — no canvas<span class="tip">Put a tattoo image straight on the selected part, no canvas step</span></button>
       <button class="chip" id="sel-tattoo-remove">Remove tattoo</button>
     </div>
     <div class="row">
@@ -4371,6 +4372,12 @@
   // --- Wiring: one-off tattoo (unchanged behaviour) ---
   var tattooTarget = null;
   var tattooInput = document.getElementById('file-tattoo');
+  document.getElementById('sel-tattoo-import-direct').addEventListener('click', function(){
+    if (!selected){ showErr('Select a part first, then import its tat.'); return; }
+    if (isLocked(selected)){ lockHint(); return; }
+    tattooTarget = selected;
+    tattooInput.click();
+  });
   document.getElementById('sel-tattoo-add').addEventListener('click', function(){
     if (!selected){ showErr('Select a part first, then add its tattoo.'); return; }
     if (isLocked(selected)){ lockHint(); return; }

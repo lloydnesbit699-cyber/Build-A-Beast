@@ -3001,6 +3001,12 @@
   // --- Wiring: one-off tattoo (unchanged behaviour) ---
   var tattooTarget = null;
   var tattooInput = document.getElementById('file-tattoo');
+  document.getElementById('sel-tattoo-import-direct').addEventListener('click', function(){
+    if (!selected){ showErr('Select a part first, then import its tat.'); return; }
+    if (isLocked(selected)){ lockHint(); return; }
+    tattooTarget = selected;
+    tattooInput.click();
+  });
   document.getElementById('sel-tattoo-add').addEventListener('click', function(){
     if (!selected){ showErr('Select a part first, then add its tattoo.'); return; }
     if (isLocked(selected)){ lockHint(); return; }
