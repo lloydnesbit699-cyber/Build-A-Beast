@@ -1886,7 +1886,9 @@
     errBox.textContent = msg;
     setTimeout(function(){ errBox.style.display = 'none'; }, 7000);
   }
+  var _babCapture = null;
   function downloadBlob(blob, name){
+    if (_babCapture){ _babCapture.blob = blob; _babCapture.name = name; return; }
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url; a.download = name;
@@ -4976,13 +4978,25 @@
     // Canvas export and a Tattesh file (.json) are recognised and
     // routed to their own importers. Files are handled in turn, so a
     // scene and the models for it can be picked together.
+    var chain = Promise.resolve();
+    var babFiles = files.filter(function(f){ return /\.bab$/i.test(f.name); });
+    babFiles.forEach(function(f){
+      chain = chain.then(function(){
+        return f.arrayBuffer().then(function(buf){
+          var entries = babUnzipStored(buf);
+          if (!entries || !entries['beast.glb']){ showErr('"' + f.name + '" is not a Build-A-Beast .bab package.'); return null; }
+          var glb = entries['beast.glb'];
+          return importModelBuffer(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), f.name.replace(/\.bab$/i, '.glb'), bufToB64(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength)), null)
+            .then(function(g){ if (g) placeImported(g); });
+        }).catch(function(){ showErr('Could not read "' + f.name + '".'); });
+      });
+    });
     var modelFiles = files.filter(function(f){ return isModelFile(f.name) || /\.mtl$/i.test(f.name); });
     var jsonFiles = files.filter(function(f){ return /\.json$/i.test(f.name) || f.type === 'application/json'; });
     files.forEach(function(f){
-      if (modelFiles.indexOf(f) < 0 && jsonFiles.indexOf(f) < 0)
+      if (modelFiles.indexOf(f) < 0 && jsonFiles.indexOf(f) < 0 && babFiles.indexOf(f) < 0)
         showErr('"' + f.name + '" is not a file Mesh Maker loads — scenes are .json; models are .glb, .gltf, .obj, .stl, .ply.');
     });
-    var chain = Promise.resolve();
     jsonFiles.forEach(function(f){
       chain = chain.then(function(){
         return f.text().then(function(txt){
@@ -5341,6 +5355,91 @@
   document.querySelectorAll('.export-fmt').forEach(function(b){
     b.addEventListener('click', function(){ exportFormat = b.dataset.fmt; refreshExportUI(); });
   });
+  // ---------- .bab — Build-A-Beast's own export ----------
+  // A .bab is a plain ZIP (stored, no compression tricks) holding
+  // beast.glb (the model every 3D tool can import) and beast.json
+  // (the build sheet: parts, kinds, colors, placement, locomotion).
+  // Any tool can unzip it and take the .glb; Build-A-Beast reads the
+  // whole package back in through Load / Import.
+  function babCrc32(bytes){
+    var table = babCrc32._t;
+    if (!table){
+      table = babCrc32._t = [];
+      for (var n = 0; n < 256; n++){
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        table[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function babZipStored(entries){
+    var enc = new TextEncoder();
+    var chunks = [], central = [], offset = 0;
+    entries.forEach(function(e){
+      var nameBytes = enc.encode(e.name);
+      var data = e.data instanceof Uint8Array ? e.data : new Uint8Array(e.data);
+      var crc = babCrc32(data);
+      var local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true);
+      local.setUint16(8, 0, true); local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+      local.setUint16(26, nameBytes.length, true);
+      chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+      var cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+      cen.setUint32(16, crc, true); cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true);
+      cen.setUint16(28, nameBytes.length, true); cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), nameBytes);
+      offset += 30 + nameBytes.length + data.length;
+    });
+    var cenSize = central.reduce(function(s, c){ return s + c.length; }, 0);
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+    end.setUint32(12, cenSize, true); end.setUint32(16, offset, true);
+    return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]), { type:'application/vnd.crumbsvault.bab+zip' });
+  }
+  function babUnzipStored(buf){
+    var bytes = new Uint8Array(buf), view = new DataView(buf), out = {}, pos = 0;
+    while (pos + 30 <= bytes.length && view.getUint32(pos, true) === 0x04034b50){
+      var method = view.getUint16(pos + 8, true);
+      var size = view.getUint32(pos + 18, true);
+      var nameLen = view.getUint16(pos + 26, true), extraLen = view.getUint16(pos + 28, true);
+      var name = new TextDecoder().decode(bytes.subarray(pos + 30, pos + 30 + nameLen));
+      var start = pos + 30 + nameLen + extraLen;
+      if (method !== 0) return null;
+      out[name] = bytes.slice(start, start + size);
+      pos = start + size;
+    }
+    return out;
+  }
+  async function exportBAB(roots, baseName){
+    _babCapture = {};
+    await exportGLB(roots, 'beast.glb');
+    var cap = _babCapture; _babCapture = null;
+    if (!cap || !cap.blob){ showErr('Nothing to export yet.'); return false; }
+    var glbBytes = new Uint8Array(await cap.blob.arrayBuffer());
+    var sheet = {
+      format:'build-a-beast', version:1, name:baseName,
+      exported:new Date().toISOString(),
+      model:'beast.glb',
+      parts:roots.map(function(r){
+        return { name:r.userData.name, kind:r.userData.kind, colorHex:r.userData.colorHex,
+          position:r.position.toArray(), rotation:[r.rotation.x, r.rotation.y, r.rotation.z],
+          scale:r.scale.toArray(), loco:r.userData.loco || null,
+          tattoos:(r.userData.tattoos || []).length };
+      })
+    };
+    var zip = babZipStored([
+      { name:'beast.json', data:new TextEncoder().encode(JSON.stringify(sheet, null, 2)) },
+      { name:'beast.glb', data:glbBytes }
+    ]);
+    downloadBlob(zip, baseName + '.bab');
+    return true;
+  }
   function doExport(roots, baseName){
     if (!roots.length){ showErr('Nothing to export yet.'); return; }
     // A model that came in as a file, exported again in that same
@@ -5356,7 +5455,8 @@
       }
     }
     var ok = true;
-    if (exportFormat === 'glb') exportGLB(roots, baseName + '.glb');
+    if (exportFormat === 'bab'){ exportBAB(roots, baseName); return; }
+    else if (exportFormat === 'glb') exportGLB(roots, baseName + '.glb');
     else if (exportFormat === 'gltf') exportGLB(roots, baseName + '.gltf', true);
     else if (exportFormat === 'obj') ok = exportOBJ(roots, baseName);
     else if (exportFormat === 'stl') ok = exportSTL(roots, baseName + '.stl');

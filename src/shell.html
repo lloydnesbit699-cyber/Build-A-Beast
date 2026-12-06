@@ -916,6 +916,7 @@
     <div class="row" role="group" aria-label="Export format" style="margin-bottom:8px">
       <button class="chip export-fmt" data-fmt="glb" aria-pressed="true">.glb</button>
       <button class="chip export-fmt" data-fmt="gltf" aria-pressed="false">.gltf</button>
+      <button class="chip export-fmt" data-fmt="bab" aria-pressed="false">.bab</button>
       <button class="chip export-fmt" data-fmt="obj" aria-pressed="false">.obj</button>
       <button class="chip export-fmt" data-fmt="stl" aria-pressed="false">.stl</button>
       <button class="chip export-fmt" data-fmt="ply" aria-pressed="false">.ply</button>
@@ -1382,7 +1383,7 @@
   </div>
 
   <div id="err" role="alert"></div>
-  <input type="file" id="file-load" accept=".json,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.mtl,application/json,model/gltf-binary,model/gltf+json" multiple style="display:none" />
+  <input type="file" id="file-load" accept=".bab,.json,.glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.mtl,application/json,model/gltf-binary,model/gltf+json" multiple style="display:none" />
   <input type="file" id="file-mannequin" accept=".glb,.gltf,.obj,.stl,.ply,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.mtl,model/gltf-binary,model/gltf+json" multiple style="display:none" />
   <input type="file" id="file-flag" accept=".json,.glb,.off,.xyz,.pts,.pcd,.dae,.amf,.x3d,.wrl,.png,.jpg,.jpeg,.webp,application/json,model/gltf-binary,image/*" multiple style="display:none" />
   <input type="file" id="file-tattoo" accept=".png,.jpg,.jpeg,.webp,image/*" style="display:none" />
