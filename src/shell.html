@@ -58,15 +58,17 @@
   body.hud-dim #hud-toggle:hover, body.hud-dim #hud-toggle:focus-visible{opacity:1}
   #hud-toggle{
     position:absolute; bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
-    z-index:60; display:inline-flex; align-items:center; gap:7px;
-    min-height:44px; padding:7px 15px; border-radius:999px;
+    z-index:60; display:inline-flex; align-items:center; justify-content:center;
+    width:48px; height:48px; min-width:48px; min-height:48px; padding:0; border-radius:50%;
     background:rgba(16,17,22,.66); border:1px solid var(--line); color:var(--text);
-    font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;
+    cursor:pointer;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     box-shadow:0 6px 18px rgba(0,0,0,.35);
     transition:opacity .3s ease, background .2s ease;
   }
-  #hud-toggle svg{width:18px; height:18px; pointer-events:none}
+  #hud-toggle svg{width:22px; height:22px; pointer-events:none}
+  #hud-toggle .eye-slash{display:none}
+  body.hud-hidden #hud-toggle .eye-slash{display:block}
   #hud-toggle:hover, #hud-toggle:focus-visible{background:rgba(16,17,22,.9); opacity:1}
   body.hud-hidden #hud-toggle{opacity:.55}
   body.hud-hidden #hud-toggle:hover, body.hud-hidden #hud-toggle:focus-visible{opacity:1}
@@ -682,6 +684,10 @@
           <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>
           <span class="orb-label">3D Pen</span><span class="tip">3D Pen — draw in space · Double-tap canvas ⇄ Move</span>
         </button>
+        <button class="orb" data-tool="detail" aria-pressed="false" aria-label="Detail — paint fine color detail right on a part">
+          <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 12.5-8 8H3v-3.5l8-8"/><path d="m13 5 6 6"/><path d="M15.5 2.5a2.1 2.1 0 0 1 3 3L17 7l-3-3Z"/><path d="M3 21c1.5 0 3-.5 4-1.5"/></svg></span>
+          <span class="orb-label">Detail</span><span class="tip">Detail — paint fine color detail right on a part in the current color, no tattoo needed. Zoom in close for fine work; the Thick slider sets brush size</span>
+        </button>
         <button class="orb" data-tool="cut" aria-pressed="false" aria-label="Cut 3D — split objects and creatures along your finger's path">
           <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8 20 19M8.2 16.2 20 5"/></svg></span>
           <span class="orb-label">Cut 3D</span><span class="tip">Cut 3D — draw your exact curve across a part; on finger lift it splits into two movable pieces</span>
@@ -762,7 +768,7 @@
       <button class="chip" id="btn-set-hex">Set color</button>
     </div>
     </section>
-    <p class="counts" id="color-status" style="margin-top:8px">Pick a color.</p>
+    <p class="counts" id="color-status" style="margin-top:8px"></p>
   </div>
 
   <div class="tray from-left" id="tray-pen" role="group" aria-label="Pen settings">
@@ -804,12 +810,11 @@
         <input type="range" id="spawn-height" min="0" max="1000" value="9" />
         <span class="val" id="spawn-height-val">0.9</span>
       </div>
-      <p class="counts" style="margin-top:2px">New shapes appear at this height</p>
     </section>
   </div>
 
   <div class="tray from-right" id="tray-mannequin" role="group" aria-label="Mannequins">
-    <p class="tray-title">Mannequins — add as many as you like</p>
+    <p class="tray-title">Mannequins</p>
     <section class="subcat">
     <p class="subcat-title">Poses</p>
     <div class="orb-row">
@@ -838,12 +843,12 @@
     </section>
     
     <section class="subcat">
-    <p class="subcat-title">Locomotion — imports can walk</p>
+    <p class="subcat-title">Locomotion</p>
     
     </section>
   </div>
 
-  <div class="tray from-right" id="tray-flag" role="group" aria-label="Flag Canvas — by file">
+  <div class="tray from-right" id="tray-flag" role="group" aria-label="Flag Canvas">
     <p class="tray-title">Flag Canvas — by file</p>
     <section class="subcat">
     <p class="subcat-title">Bring in</p>
@@ -860,7 +865,7 @@
   <div class="tray from-right" id="tray-tattesh" role="group" aria-label="Tattesh — by file">
     <p class="tray-title">Tattesh</p>
     <section class="subcat">
-    <p class="subcat-title">Studio — cut, clean &amp; wrap</p>
+    <p class="subcat-title">Studio</p>
     <div class="orb-row">
       <button class="orb" id="btn-open-studio" aria-label="Open Tattesh Studio">
         <span class="orb-ball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8 20 19M8.2 16.2 20 5"/></svg></span>
@@ -922,7 +927,7 @@
       <label for="scene-name">File name</label>
       <input class="file-name-input" id="scene-name" type="text" value="mesh-maker-scene.json" spellcheck="false" autocomplete="off" aria-label="Scene file name — Save uses this name" />
     </div>
-    <p class="counts" id="scene-name-status" style="margin-top:4px">Save will use this name.</p>
+    <p class="counts" id="scene-name-status" style="margin-top:4px"></p>
     </section>
     <section class="subcat">
     <p class="subcat-title">Autosave</p>
@@ -944,10 +949,10 @@
         <span class="orb-label">Clear</span><span class="tip">Forget the autosaved scene</span>
       </button>
     </div>
-    <p class="counts" id="autosave-status" style="margin-top:4px">Autosave is on.</p>
+    <p class="counts" id="autosave-status" style="margin-top:4px"></p>
     </section>
     <section class="subcat">
-    <p class="subcat-title">Export — all formats</p>
+    <p class="subcat-title">Export</p>
     <div class="row" role="group" aria-label="Export format" style="margin-bottom:8px">
       <button class="chip export-fmt" data-fmt="glb" aria-pressed="true">.glb</button>
       <button class="chip export-fmt" data-fmt="gltf" aria-pressed="false">.gltf</button>
@@ -985,7 +990,7 @@
     </div>
     </section>
     <section class="subcat">
-    <p class="subcat-title">Lock — keep it in place</p>
+    <p class="subcat-title">Lock</p>
     <div class="row">
       <span class="lock-pill" id="lock-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span id="lock-pill-text">Not locked</span></span>
     </div>
@@ -994,7 +999,7 @@
       <button class="chip" id="lock-all">Lock all parts</button>
       <button class="chip" id="unlock-all">Unlock all</button>
     </div>
-    <p class="counts" id="lock-status" style="margin-top:2px">Lock keeps a part put. Press L.</p>
+    <p class="counts" id="lock-status" style="margin-top:2px"></p>
     </section>
     <section class="subcat">
     <p class="subcat-title">Height</p>
@@ -1022,7 +1027,7 @@
     
     </section>
     <section class="subcat">
-    <p class="subcat-title">Precision move — touchpad &amp; arrow keys</p>
+    <p class="subcat-title">Precision move</p>
     <div class="row">
       <span class="pos-lab">X</span>
       <input class="num-input pos-num" type="number" id="sel-x-num" step="0.01" value="0.00" aria-label="Exact X position" />
@@ -1056,7 +1061,7 @@
     </div>
     </section>
     <section class="subcat">
-    <p class="subcat-title">Rotate — all three directions</p>
+    <p class="subcat-title">Rotate</p>
     <div class="slider-row">
       <label for="rot-y">Turn</label>
       <input type="range" id="rot-y" min="-180" max="180" step="1" value="0" />
@@ -1114,7 +1119,7 @@
     </div>
     </section>
     <section class="subcat" id="subcat-loco">
-    <p class="subcat-title">Motion — locomotion</p>
+    <p class="subcat-title">Motion</p>
     <p class="rig-note" id="loco-rig-note">Select a part to see how it can move.</p>
     <div class="row">
       <button class="chip" id="loco-play" aria-pressed="false">▶ Play locomotion</button>
@@ -1136,19 +1141,19 @@
       <input type="range" id="loco-speed" min="25" max="250" value="100" />
       <span class="val" id="loco-speed-val">1.0×</span>
     </div>
-    <p class="counts" id="loco-status" style="margin-top:2px">Motion saves with the part.</p>
+    <p class="counts" id="loco-status" style="margin-top:2px"></p>
     </section>
     <section class="subcat" id="subcat-cut3d">
-    <p class="subcat-title">Cut — split this part in two</p>
+    <p class="subcat-title">Cut</p>
     
     <div class="row">
       <button class="chip" id="sel-cut-start">✂ Cut selected — draw the path</button>
       <button class="chip" id="sel-cut-join">Put back together (undo cut)</button>
     </div>
-    <p class="counts" id="cut-status" style="margin-top:2px">Cut pieces stay as their own parts.</p>
+    <p class="counts" id="cut-status" style="margin-top:2px"></p>
     </section>
     <section class="subcat" id="subcat-tattoo">
-    <p class="subcat-title" id="subcat-tattoo-title">Tattoo — Tattesh, by file</p>
+    <p class="subcat-title" id="subcat-tattoo-title">Tattoo</p>
     <div id="tattoo-focus-note" hidden>
       
       <div class="row">
@@ -1255,16 +1260,16 @@
     <section class="subcat">
       <p class="subcat-title">Spheres &amp; tools</p>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Undo / Redo</b> step back or forward through your changes.</span></div>
-      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tools</b> — Orbit looks around; Walk moves you through the scene (W A S D, Q / E step around); Move drags parts (Shift-drag is slow and fine); Multi adds parts by tapping; 3D Pen draws lines in space; Cut 3D splits a part along your exact curve when your finger lifts; Erase removes a tapped part. Double-tap the canvas to toggle Move and Drawing.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tools</b> — Orbit looks around; Walk moves you through the scene (W A S D, Q / E step around); Move drags parts (Shift-drag is slow and fine); Multi adds parts by tapping; 3D Pen draws lines in space; Detail paints fine color detail right on a part in the current color — zoom in close for fine work, Thick sets the brush; Cut 3D splits a part along your exact curve when your finger lifts; Erase removes a tapped part. Double-tap the canvas to toggle Move and Drawing.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Color</b> recolors the selected part and sets the pen and new shapes. The rainbow circle is the color wheel; a hex code can be typed exactly.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Pen</b> sets line thickness and draw height. Air plane draws facing you instead of on the ground plane. Lines connect where they touch — at an end, a crossing, or into the middle of another line.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Shapes</b> adds a basic part at the placement height.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Mannequins</b> adds pose figures, or brings in your own model files as movable parts.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Flag Canvas</b> brings in a flag export, a model, or the flag image as a part.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Tattesh</b> is the tattoo bench: bring art in, clean it, wrap it on a part, or send parts and tattoos out by file.</span></div>
-      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Files</b> saves and loads scenes, imports models, and exports parts or the whole scene.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Files</b> saves and loads scenes, imports models, and exports parts or the whole scene. Save uses the name typed there; autosave keeps a rolling copy and can be restored or cleared.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Selected</b> appears when a part is picked: move, nudge, height, turn, resize, copy, part editing, Motion, tattoos, lock, and delete live there.</span></div>
-      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>View</b> resets the camera, flips to the other side, toggles the grid, and clears the scene. Around / Other side under the scene circles the build in every tool. Hide HUD clears the rails; Peek ghosts an open cluster so you can see behind it.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>View</b> resets the camera, flips to the other side, toggles the grid, and clears the scene. Around / Other side under the scene circles the build in every tool. The eye sphere at the bottom hides or shows the rails (H does the same). Double-tap a part to orbit around it; double-tap empty ground to pan the orbit there.</span></div>
       <div class="help-entry"><span class="help-dot"></span><span class="help-txt"><b>Map</b> sculpts terrain, water, trees, and rocks. <b>Library</b> adds core tiles, textures, and creature frames to the scene.</span></div>
     </section>
     <section class="subcat">
@@ -1293,7 +1298,7 @@
     </section>
     <section class="subcat">
       <p class="subcat-title">What's new</p>
-      <div class="help-entry"><span class="help-dot"></span><span class="help-txt">Repair part, Smooth part, and Symmetrize joined Mirror part. Pen lines now connect wherever they touch and can be separated again. Icon spheres carry hover labels, and the long explanations live here in Help.</span></div>
+      <div class="help-entry"><span class="help-dot"></span><span class="help-txt">The eye sphere now hides and shows the rails in one tap, and the tray words moved here into Help. Detail paints freehand color on a part, double-tap a part to orbit it and empty ground to pan there, and Repair, Smooth, Mirror, and Symmetrize edit parts in Selected.</span></div>
     </section>
   </div>
 
@@ -1373,8 +1378,7 @@
   </div>
 
   <button id="hud-toggle" aria-pressed="false" aria-label="Hide HUD" title="Hide HUD — clear the rails out of the way (H)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-    <span id="hud-toggle-label">Hide HUD</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M3 3l18 18"/></svg>
   </button>
 
   <div id="hint-bubble" role="status" aria-live="polite"></div>
@@ -1386,11 +1390,6 @@
       <button class="chip" id="tour-done">Done</button>
     </div>
   </div>
-
-  <button id="peek-toggle" aria-pressed="false" aria-label="Peek at build" title="Peek — ghost the open tray so you can see the parts and shapes behind it (P)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-    <span id="peek-toggle-label">Peek at build</span>
-  </button>
 
   <!-- Tattesh Studio: the Tattesh bench, built into Mesh Maker -->
   <div id="tattesh-studio" role="dialog" aria-label="Tattesh Studio" hidden>

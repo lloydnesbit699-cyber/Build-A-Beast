@@ -101,6 +101,12 @@
   // way round to the other side of the build.
   controls.minAzimuthAngle = -Infinity;
   controls.maxAzimuthAngle = Infinity;
+  // The camera is never clamped to the grid centre: panning is on
+  // (right-drag / two-finger drag, along the ground), and selecting
+  // a part moves the orbit pivot onto that part (see setSelection).
+  controls.enablePan = true;
+  controls.screenSpacePanning = false;
+  controls.panSpeed = 1.0;
   function resetView(){
     clearViewShift();
     camera.position.set(9.5, 4.4, 12.5);
@@ -382,7 +388,7 @@
     hudToggleBtn.setAttribute('aria-pressed', hudHidden ? 'true' : 'false');
     hudToggleBtn.setAttribute('aria-label', hudHidden ? 'Show HUD' : 'Hide HUD');
     hudToggleBtn.title = hudHidden ? 'Show HUD (H)' : 'Hide HUD — clear the rails out of the way (H)';
-    hudToggleLabel.textContent = hudHidden ? 'Show HUD' : 'Hide HUD';
+    if (hudToggleLabel) hudToggleLabel.textContent = hudHidden ? 'Show HUD' : 'Hide HUD';
     if (hudHidden){
       closeTrays();
       document.body.classList.remove('hud-dim');
@@ -564,6 +570,38 @@
       undo:function(){ unregister(obj); },
       redo:function(){ register(obj); }
     };
+  }
+  function focusPivot(obj){
+    // Double-tap a part to orbit around it instead of the grid
+    // centre: the pivot lands on the part and the camera keeps its
+    // direction and distance, so the part takes centre stage.
+    if (!obj) return;
+    var center = new THREE.Vector3();
+    try {
+      var box = new THREE.Box3().setFromObject(obj);
+      if (!box.isEmpty()) box.getCenter(center);
+      else obj.getWorldPosition(center);
+    } catch(e){ obj.getWorldPosition(center); }
+    var delta = center.sub(controls.target);
+    if (delta.lengthSq() < 1e-8) return;
+    camera.position.add(delta);
+    controls.target.add(delta);
+    controls.update();
+  }
+  function panPivotTo(e){
+    // Double-tap empty ground pans the orbit pivot to the tapped
+    // spot instead of snapping back to centre: the subject clamp
+    // releases and the camera keeps its direction and distance.
+    setNDC(e);
+    raycaster.setFromCamera(pointerNDC, camera);
+    var plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -controls.target.y);
+    var hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(plane, hit)) return;
+    var delta = hit.sub(controls.target);
+    if (delta.lengthSq() < 1e-8) return;
+    camera.position.add(delta);
+    controls.target.add(delta);
+    controls.update();
   }
   function setSelection(list, primary){
     selection = list ? list.slice() : [];
@@ -936,7 +974,7 @@
       geo:function(){ return new THREE.TorusGeometry(0.72,0.3,18,40); } },
     { id:'pyramid',  name:'Pyramid',  svg:'<path d="M12 3 22 21H2Z"/><path d="M12 3v18"/>',
       geo:function(){ return new THREE.ConeGeometry(1.0,1.5,4); } },
-    { id:'flag',     name:'Canvas',   svg:'<path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/>',
+    { id:'flag',     name:'Canvas',   svg:'<path d="M3 17 8 6h13l-5 11Z"/><path d="M8 6l-2 11"/><path d="M21 6l-5 11"/>',
       blank:true, spawnY:1.25,
       geo:function(){ return new THREE.PlaneGeometry(2.3, 1.5, 24, 16); } }
   ];
@@ -992,7 +1030,7 @@
     document.querySelector('.sphere[data-tray="tray-tools"]').classList.toggle('has-dot', t !== 'orbit');
     document.body.classList.toggle('tool-cut', t === 'cut');
     controls.enabled = true;
-    renderer.domElement.style.cursor = (t === 'pen' || t === 'cut') ? 'crosshair' : ((t === 'move' || t === 'walk') ? 'grab' : 'default');
+    renderer.domElement.style.cursor = (t === 'pen' || t === 'cut' || t === 'detail') ? 'crosshair' : ((t === 'move' || t === 'walk') ? 'grab' : 'default');
   }
   document.querySelectorAll('[data-tool]').forEach(function(b){
     b.addEventListener('click', function(){
@@ -1095,6 +1133,138 @@
     // The unfiltered pick, used to tell a tap on a locked-out part
     // apart from a tap on empty ground while tattoo focus is on.
     return pickFrom(e, items);
+  }
+  // ---------- Detail paint (freehand color detail, no tattoo) ----------
+  // The solid color stays the part's base; Detail paints vertex
+  // color over it where the brush touches, so a creature or object
+  // can be detailed by hand at any zoom without a tattoo wrap.
+  // Detail rides the edited-geometry save path (color attribute
+  // included), so it survives save/load like Repair and Smooth.
+  var detailPainting = false, detailStroke = null;
+  function detailRootOf(o){ while (o && items.indexOf(o) < 0) o = o.parent; return o; }
+  function subdivideOnce(geo){
+    var g = geo.index ? geo.toNonIndexed() : geo;
+    var pos = g.attributes.position;
+    if (!pos || pos.count % 3 !== 0 || pos.count > 9000) return geo;
+    var names = Object.keys(g.attributes).filter(function(n){ return g.attributes[n].itemSize >= 2; });
+    var out = {};
+    names.forEach(function(n){ out[n] = []; });
+    function pushMid(n, a, b){
+      var at = g.attributes[n], s = at.itemSize;
+      for (var k = 0; k < s; k++) out[n].push((at.array[a*s+k] + at.array[b*s+k]) / 2);
+    }
+    function pushV(n, a){
+      var at = g.attributes[n], s = at.itemSize;
+      for (var k = 0; k < s; k++) out[n].push(at.array[a*s+k]);
+    }
+    for (var i = 0; i < pos.count; i += 3){
+      var a = i, b = i+1, c = i+2;
+      // a, ab, ca / ab, b, bc / ca, bc, c / ab, bc, ca
+      var tris = [[a,'ab','ca'],['ab',b,'bc'],['ca','bc',c],['ab','bc','ca']];
+      tris.forEach(function(t){
+        t.forEach(function(v){
+          names.forEach(function(n){
+            if (v === 'ab') pushMid(n, a, b);
+            else if (v === 'bc') pushMid(n, b, c);
+            else if (v === 'ca') pushMid(n, c, a);
+            else pushV(n, v);
+          });
+        });
+      });
+    }
+    var ng = new THREE.BufferGeometry();
+    names.forEach(function(n){ ng.setAttribute(n, new THREE.BufferAttribute(new Float32Array(out[n]), g.attributes[n].itemSize)); });
+    if (ng.attributes.normal) ng.computeVertexNormals();
+    return ng;
+  }
+  function ensureDetailColors(mesh){
+    var geo = mesh.geometry;
+    if (!geo.attributes.color){
+      if (!mesh.userData.detailSubdivided){ mesh.geometry = subdivideOnce(geo); mesh.userData.detailSubdivided = true; geo = mesh.geometry; }
+      var base = (mesh.material && mesh.material.color) ? mesh.material.color : new THREE.Color('#cfd3da');
+      var n = geo.attributes.position.count, arr = new Float32Array(n * 3);
+      for (var i = 0; i < n; i++){ arr[i*3] = base.r; arr[i*3+1] = base.g; arr[i*3+2] = base.b; }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    }
+    if (mesh.material && !Array.isArray(mesh.material)){
+      mesh.material = mesh.material.clone();
+      mesh.material.vertexColors = true;
+      mesh.material.color.set('#ffffff');
+      mesh.material.needsUpdate = true;
+    }
+  }
+  function detailRadiusWorld(){
+    var dist = camera.position.distanceTo(controls.target);
+    return Math.max(0.04, Math.min(1.6, brushRadius() * 3 * Math.max(0.35, dist / 10)));
+  }
+  function paintDetailAt(e){
+    setNDC(e);
+    raycaster.setFromCamera(pointerNDC, camera);
+    var hits = raycaster.intersectObjects(items, true);
+    if (!hits.length) return false;
+    var hit = null;
+    for (var h = 0; h < hits.length; h++){ if (hits[h].object.isMesh && !hits[h].object.userData.isTattoo){ hit = hits[h]; break; } }
+    if (!hit) return false;
+    var root = detailRootOf(hit.object);
+    if (!root || root.userData.kind === 'stroke' || root.userData.kind === 'flagcanvas') return false;
+    if (tattooFocus && focusSet.length && focusSet.indexOf(root) < 0) return false;
+    if (isLocked(root)){ lockHint(); return false; }
+    var mesh = hit.object;
+    if (Array.isArray(mesh.material)){ showErr('Detail paint needs a single-material part.'); return false; }
+    if (detailStroke && !detailStroke.seen.has(mesh)){
+      detailStroke.seen.add(mesh);
+      detailStroke.entries.push({ mesh:mesh, root:root,
+        before: mesh.geometry.attributes.color ? mesh.geometry.attributes.color.array.slice() : null,
+        matHex: mesh.material && mesh.material.color ? '#' + mesh.material.color.getHexString() : null });
+    }
+    ensureDetailColors(mesh);
+    var geo = mesh.geometry, pos = geo.attributes.position, col = geo.attributes.color;
+    var local = mesh.worldToLocal(hit.point.clone());
+    var scale = new THREE.Vector3(); mesh.getWorldScale(scale);
+    var avgScale = Math.max(0.001, (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3);
+    var r = detailRadiusWorld() / avgScale, r2 = r * r;
+    var paint = new THREE.Color(currentColor);
+    var v = new THREE.Vector3();
+    for (var i = 0; i < pos.count; i++){
+      v.fromBufferAttribute(pos, i);
+      var d2 = v.distanceToSquared(local);
+      if (d2 > r2) continue;
+      var fall = 1 - Math.sqrt(d2) / r;
+      var k = Math.min(1, 0.25 + fall * 0.95);
+      col.array[i*3]   += (paint.r - col.array[i*3]) * k;
+      col.array[i*3+1] += (paint.g - col.array[i*3+1]) * k;
+      col.array[i*3+2] += (paint.b - col.array[i*3+2]) * k;
+    }
+    if (hit.face){
+      [hit.face.a, hit.face.b, hit.face.c].forEach(function(i){
+        col.array[i*3]   += (paint.r - col.array[i*3]) * 0.65;
+        col.array[i*3+1] += (paint.g - col.array[i*3+1]) * 0.65;
+        col.array[i*3+2] += (paint.b - col.array[i*3+2]) * 0.65;
+      });
+    }
+    col.needsUpdate = true;
+    root.userData.editedGeo = true;
+    return true;
+  }
+  function endDetailStroke(){
+    if (!detailPainting) return;
+    detailPainting = false;
+    controls.enabled = true;
+    var stroke = detailStroke; detailStroke = null;
+    if (!stroke || !stroke.entries.length) return;
+    stroke.entries.forEach(function(en){
+      en.after = en.mesh.geometry.attributes.color ? en.mesh.geometry.attributes.color.array.slice() : null;
+    });
+    pushHistory({
+      undo:function(){ stroke.entries.forEach(function(en){
+        if (en.before){ en.mesh.geometry.setAttribute('color', new THREE.BufferAttribute(en.before.slice(), 3)); }
+        else { en.mesh.geometry.deleteAttribute('color'); if (en.mesh.material){ en.mesh.material.vertexColors = false; if (en.matHex) en.mesh.material.color.set(en.matHex); en.mesh.material.needsUpdate = true; } }
+      }); },
+      redo:function(){ stroke.entries.forEach(function(en){
+        if (en.after){ en.mesh.geometry.setAttribute('color', new THREE.BufferAttribute(en.after.slice(), 3)); if (en.mesh.material){ en.mesh.material.vertexColors = true; en.mesh.material.color.set('#ffffff'); en.mesh.material.needsUpdate = true; } }
+      }); }
+    });
+    scheduleAutosave();
   }
   function pointOnDrawPlane(e, out){
     setNDC(e);
@@ -1537,6 +1707,12 @@
         Math.abs(e.clientX - lastDownX) < 48 && Math.abs(e.clientY - lastDownY) < 48){
       lastDownAt = 0; // consumed — a third tap starts a fresh gesture
       discardTapStroke();
+      if (lastDownEmpty){
+        panPivotTo(e);
+      } else {
+        var dtHit = pickObject(e);
+        if (dtHit) focusPivot(dtHit);
+      }
       if (lastDownEmpty && hudSnap){
         if (hudSnap.selection.length) setSelection(hudSnap.selection, hudSnap.primary);
         if (hudSnap.trayId && (hudSnap.trayId !== 'tray-selected' || hudSnap.selection.length)){
@@ -1561,6 +1737,14 @@
       controls.enabled = false;
       try { el.setPointerCapture(e.pointerId); } catch(err){}
       drawCutOverlay();
+      return;
+    }
+    if (tool === 'detail'){
+      detailPainting = true;
+      detailStroke = { seen:new Set(), entries:[] };
+      controls.enabled = false;
+      try { el.setPointerCapture(e.pointerId); } catch(err){}
+      paintDetailAt(e);
       return;
     }
     // Tattoo focus lock-out: a canvas tap on a locked-out part — or
@@ -1632,6 +1816,7 @@
       if (addedC) drawCutOverlay();
       return;
     }
+    if (detailPainting){ paintDetailAt(e); return; }
     if (drawing){ extendStroke(e); return; }
     if (dragging){ doDrag(e); return; }
     if (tool === 'pen'){
@@ -1642,6 +1827,7 @@
   });
   function pointerUp(){
     if (cutPath){ applyCut3D(); controls.enabled = true; penDot.visible = false; return; }
+    if (detailPainting){ endDetailStroke(); penDot.visible = false; return; }
     if (drawing) endStroke();
     if (dragging) endDrag();
     penDot.visible = false;
@@ -1654,6 +1840,11 @@
     pointerUp();
   });
   el.addEventListener('pointerleave', function(){ if(!drawing) penDot.visible = false; });
+  el.addEventListener('dblclick', function(e){
+    var hit = pickObject(e);
+    if (hit){ select(hit); focusPivot(hit); }
+    else panPivotTo(e);
+  });
 
   // ---------- Selected-object actions (resize + stretch live here) ----------
   function deleteObject(obj){
@@ -5570,9 +5761,7 @@
       if (tip) tip.textContent = 'Save scene as ' + currentSceneFileName;
     }
     if (sceneNameStatus){
-      sceneNameStatus.textContent = sceneNameFromLoad
-        ? 'Remembered — Save will use “' + currentSceneFileName + '” again. Change the name above only if you want to save a copy under a new name.'
-        : 'Save will use “' + currentSceneFileName + '”. Loading a file fills its name in here for you.';
+      sceneNameStatus.textContent = 'Save name: ' + currentSceneFileName;
     }
   }
   function setCurrentSceneFileName(name, fromLoad){
@@ -6309,13 +6498,13 @@
         });
         window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(lite));
         stored = true; autosaveBroken = false;
-        setAutosaveStatus('Autosaved ' + fmtClock(new Date()) + ' — one imported model was too big for this browser\'s autosave space, so it isn\'t in the autosave. Use Save .json to keep a full copy of it.');
+        setAutosaveStatus('Autosaved ' + fmtClock(new Date()) + ' — one model too big for autosave. Use Save .json.');
       } catch(e2){ autosaveBroken = true; }
     }
     autosaveDirty = false;
     autosaveLastAt = new Date();
-    if (stored && !autosaveBroken) setAutosaveStatus('Autosaved ' + fmtClock(autosaveLastAt) + ' — kept in this browser, locks and all. It comes back on its own if the page closes or reloads.');
-    if (autosaveBroken) setAutosaveStatus('This browser view won\'t let Mesh Maker store an autosave, so your scene is only kept while this page stays open. Use Save .json to keep it for good.');
+    if (stored && !autosaveBroken) setAutosaveStatus('Autosaved ' + fmtClock(autosaveLastAt) + '.');
+    if (autosaveBroken) setAutosaveStatus('Autosave unavailable here. Use Save .json.');
     refreshAutosaveUI();
     return stored;
   }
@@ -6350,12 +6539,12 @@
     autosaveEnabled = !autosaveEnabled;
     try { window.localStorage.setItem(AUTOSAVE_ON_KEY, autosaveEnabled ? '1' : '0'); } catch(e){}
     if (autosaveEnabled){
-      setAutosaveStatus('Autosave is on — your scene is kept in this browser as you work.');
+      setAutosaveStatus('Autosave is on.');
       saveAutosaveNow();
     } else {
       if (autosaveTimer){ clearTimeout(autosaveTimer); autosaveTimer = null; }
       autosaveDirty = false;
-      setAutosaveStatus('Autosave is off — the last autosave stays in this browser until you clear it, but new changes won\'t be kept. Save .json downloads a file as always.');
+      setAutosaveStatus('Autosave is off.');
     }
     refreshAutosaveUI();
   });
@@ -6365,23 +6554,23 @@
       autosaveEnabled = true;
       try { window.localStorage.setItem(AUTOSAVE_ON_KEY, '1'); } catch(e){}
     }
-    if (saveAutosaveNow()) setAutosaveStatus('Autosaved just now, ' + fmtClock(new Date()) + ' — the whole scene, locks included.');
+    if (saveAutosaveNow()) setAutosaveStatus('Autosaved just now.');
   });
   var autosaveRestoreBtn = document.getElementById('btn-autosave-restore');
   if (autosaveRestoreBtn) autosaveRestoreBtn.addEventListener('click', function(){
     var data = readAutosave();
     if (!data || !Array.isArray(data.items) || !data.items.length){
-      setAutosaveStatus('There\'s no autosaved scene in this browser to bring back yet.');
+      setAutosaveStatus('No autosave to bring back yet.');
       return;
     }
     loadScene(data, data.fileName || null);
-    setAutosaveStatus('Brought back the autosaved scene' + (data.savedAt ? ' from ' + fmtClock(new Date(data.savedAt)) : '') + '.');
+    setAutosaveStatus('Autosave restored' + (data.savedAt ? ' from ' + fmtClock(new Date(data.savedAt)) : '') + '.');
     hideRestoreBar();
   });
   var autosaveClearBtn = document.getElementById('btn-autosave-clear');
   if (autosaveClearBtn) autosaveClearBtn.addEventListener('click', function(){
     clearAutosaveStorage();
-    setAutosaveStatus('Autosave cleared — this browser no longer holds a copy of the scene. The scene on screen is untouched, and autosave will start keeping it again with your next change.');
+    setAutosaveStatus('Autosave cleared.');
     hideRestoreBar();
   });
   // ---------- Restored-scene bar ----------
