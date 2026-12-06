@@ -1080,6 +1080,10 @@
     <div class="row">
       <button class="chip" id="sel-dupe">Duplicate</button>
       <button class="chip" id="sel-mirror">Mirror part</button>
+      <button class="chip" id="sel-repair">Repair part</button>
+      <button class="chip" id="sel-symmetrize">Symmetrize</button>
+      <button class="chip" id="sel-smooth">Smooth part</button>
+      <button class="chip" id="sel-separate-lines">Separate lines</button>
       <button class="chip danger" id="sel-delete">Delete</button>
     </div>
     <div class="row">
@@ -2444,39 +2448,169 @@
     strokeMesh.geometry = g;
   }
   var chainTarget = null, chainEnd = null;
+  // A pen part holds one or more paths (lines). Lines connect when
+  // they touch — at an end, across a crossing, or into the middle of
+  // another line — and the part keeps every path, so lines can be
+  // separated again and spread apart.
+  function strokePaths(o){
+    if (o.userData.paths && o.userData.paths.length) return o.userData.paths;
+    return o.userData.points ? [o.userData.points] : [];
+  }
+  function buildStrokeGeometry(paths, rad){
+    var geos = [];
+    paths.forEach(function(path){
+      var v = path.map(function(q){ return new THREE.Vector3(q[0], q[1], q[2]); });
+      if (!v.length) return;
+      if (v.length < 2){
+        var sg = new THREE.SphereGeometry(rad * 1.4, 12, 10);
+        sg.translate(v[0].x, v[0].y, v[0].z);
+        geos.push(sg);
+        return;
+      }
+      var curve = new THREE.CatmullRomCurve3(v);
+      geos.push(new THREE.TubeGeometry(curve, Math.min(220, Math.max(16, v.length * 3)), rad, 8, false));
+    });
+    if (!geos.length) return new THREE.SphereGeometry(rad * 1.4, 12, 10);
+    if (geos.length === 1) return geos[0];
+    var posA = [], norA = [], uvA = [], idxA = [], off = 0;
+    geos.forEach(function(g){
+      var p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      for (var i = 0; i < p.count; i++){
+        posA.push(p.getX(i), p.getY(i), p.getZ(i));
+        norA.push(n ? n.getX(i) : 0, n ? n.getY(i) : 1, n ? n.getZ(i) : 0);
+        uvA.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0);
+      }
+      var idx = g.index ? g.index.array : null;
+      if (idx){ for (var j = 0; j < idx.length; j++) idxA.push(idx[j] + off); }
+      else { for (var k = 0; k < p.count; k++) idxA.push(k + off); }
+      off += p.count;
+      g.dispose();
+    });
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(posA, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(norA, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uvA, 2));
+    out.setIndex(idxA);
+    return out;
+  }
   function rebuildStrokeMesh(mesh, pts, rad){
-    var v = pts.map(function(q){ return new THREE.Vector3(q[0], q[1], q[2]); });
+    var paths = (pts && pts.length && Array.isArray(pts[0]) && Array.isArray(pts[0][0])) ? pts : [pts];
     mesh.geometry.dispose();
-    if (v.length < 2){
-      mesh.geometry = new THREE.SphereGeometry(rad * 1.4, 12, 10);
-      mesh.position.copy(v[0]);
-      return;
+    mesh.geometry = buildStrokeGeometry(paths, rad);
+    // The part transform stays put: paths are local geometry, and a
+    // moved line must not jump back when its geometry rebuilds.
+  }
+  function setStrokePaths(o, paths){
+    o.userData.paths = paths;
+    o.userData.points = paths[0] || [];
+    rebuildStrokeMesh(o, paths, o.userData.radius || brushRadius());
+  }
+  function strokeWorldPaths(o){
+    o.updateMatrixWorld(true);
+    return strokePaths(o).map(function(path){
+      return path.map(function(q){
+        var v = new THREE.Vector3(q[0], q[1], q[2]).applyMatrix4(o.matrixWorld);
+        return [v.x, v.y, v.z];
+      });
+    });
+  }
+  function nearestOnStrokes(p, maxDist, exclude){
+    var best = null, bestD2 = maxDist * maxDist;
+    var ab = new THREE.Vector3(), ap = new THREE.Vector3(), proj = new THREE.Vector3();
+    items.forEach(function(o){
+      if (o === exclude || !o.userData || o.userData.kind !== 'stroke' || isLocked(o)) return;
+      strokeWorldPaths(o).forEach(function(path, pi){
+        for (var i = 0; i < path.length - 1; i++){
+          var a = path[i], b = path[i + 1];
+          ab.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          ap.set(p.x - a[0], p.y - a[1], p.z - a[2]);
+          var len2 = ab.lengthSq();
+          var t = len2 > 0 ? Math.max(0, Math.min(1, ap.dot(ab) / len2)) : 0;
+          proj.set(a[0] + ab.x * t, a[1] + ab.y * t, a[2] + ab.z * t);
+          var d2 = proj.distanceToSquared(p);
+          if (d2 < bestD2){ bestD2 = d2; best = { target:o, point:proj.clone(), pathIdx:pi, segIdx:i, t:t }; }
+        }
+        if (path.length === 1){
+          proj.set(path[0][0], path[0][1], path[0][2]);
+          var d21 = proj.distanceToSquared(p);
+          if (d21 < bestD2){ bestD2 = d21; best = { target:o, point:proj.clone(), pathIdx:pi, segIdx:0, t:0 }; }
+        }
+      });
+    });
+    return best;
+  }
+  function segSegDist2(p1, q1, p2, q2){
+    var d1 = [q1[0]-p1[0], q1[1]-p1[1], q1[2]-p1[2]], d2 = [q2[0]-p2[0], q2[1]-p2[1], q2[2]-p2[2]], r = [p1[0]-p2[0], p1[1]-p2[1], p1[2]-p2[2]];
+    function dot(a,b){ return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+    var a = dot(d1,d1), e = dot(d2,d2), f = dot(d2,r), s, t;
+    if (a <= 1e-12 && e <= 1e-12){ s = 0; t = 0; }
+    else if (a <= 1e-12){ s = 0; t = Math.max(0, Math.min(1, f / e)); }
+    else {
+      var c = dot(d1,r);
+      if (e <= 1e-12){ t = 0; s = Math.max(0, Math.min(1, -c / a)); }
+      else {
+        var b2 = dot(d1,d2), denom = a * e - b2 * b2;
+        s = denom > 1e-12 ? Math.max(0, Math.min(1, (b2 * f - c * e) / denom)) : 0;
+        t = (b2 * s + f) / e;
+        if (t < 0){ t = 0; s = Math.max(0, Math.min(1, -c / a)); }
+        else if (t > 1){ t = 1; s = Math.max(0, Math.min(1, (b2 - c) / a)); }
+      }
     }
-    mesh.position.set(0, 0, 0);
-    var curve = new THREE.CatmullRomCurve3(v);
-    mesh.geometry = new THREE.TubeGeometry(curve, Math.min(220, Math.max(16, v.length * 3)), rad, 8, false);
+    var dx = r[0] + d1[0]*s - d2[0]*t, dy = r[1] + d1[1]*s - d2[1]*t, dz = r[2] + d1[2]*s - d2[2]*t;
+    return dx*dx + dy*dy + dz*dz;
+  }
+  function strokesTouch(a, b, maxDist){
+    var d2max = maxDist * maxDist, found = false;
+    var pa = strokeWorldPaths(a), pb = strokeWorldPaths(b);
+    pa.forEach(function(pathA){
+      if (found) return;
+      pb.forEach(function(pathB){
+        if (found) return;
+        var segsA = Math.max(1, pathA.length - 1), segsB = Math.max(1, pathB.length - 1);
+        for (var i = 0; i < segsA && !found; i++){
+          var a1 = pathA[i], a2 = pathA[Math.min(i + 1, pathA.length - 1)];
+          for (var j = 0; j < segsB; j++){
+            var b1 = pathB[j], b2 = pathB[Math.min(j + 1, pathB.length - 1)];
+            if (segSegDist2(a1, a2, b1, b2) <= d2max){ found = true; break; }
+          }
+        }
+      });
+    });
+    return found;
+  }
+  function touchedStrokeTargets(pts, maxDist){
+    var out = [], d2max = maxDist * maxDist;
+    var line = pts.map(function(q){ return [q.x, q.y, q.z]; });
+    items.forEach(function(o){
+      if (!o.userData || o.userData.kind !== 'stroke' || isLocked(o)) return;
+      var hit = false;
+      strokeWorldPaths(o).forEach(function(path){
+        if (hit) return;
+        var segsB = Math.max(1, path.length - 1), segsA = Math.max(1, line.length - 1);
+        for (var i = 0; i < segsA && !hit; i++){
+          var a1 = line[i], a2 = line[Math.min(i + 1, line.length - 1)];
+          for (var j = 0; j < segsB; j++){
+            var b1 = path[j], b2 = path[Math.min(j + 1, path.length - 1)];
+            if (segSegDist2(a1, a2, b1, b2) <= d2max){ hit = true; break; }
+          }
+        }
+      });
+      if (hit) out.push(o);
+    });
+    return out;
   }
   function startStroke(e){
     var p = pointOnDrawPlane(e, new THREE.Vector3());
     if (!p) return false;
     drawing = true;
     controls.enabled = false;
-    // Build off the first line: a new stroke that starts near the end
-    // of an existing pen stroke snaps onto that end and continues it,
-    // so close lines grow into one part instead of littering pieces.
+    // Lines connect where they touch: a new stroke that starts near
+    // any point of an existing line snaps onto that point — an end,
+    // a crossing, or the middle of the line — and builds off it.
     chainTarget = null; chainEnd = null;
-    var snapR = Math.max(0.6, brushRadius() * 5), bestD = snapR * snapR, snapPt = null;
-    items.forEach(function(o){
-      if (!o.userData || o.userData.kind !== 'stroke' || !o.userData.points || o.userData.points.length < 2) return;
-      var pts = o.userData.points;
-      [[pts[0], 'start'], [pts[pts.length - 1], 'end']].forEach(function(pair){
-        var q = pair[0];
-        var dx = q[0] - p.x, dy = q[1] - p.y, dz = q[2] - p.z;
-        var d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < bestD){ bestD = d2; chainTarget = o; chainEnd = pair[1]; snapPt = q; }
-      });
-    });
-    strokePts = snapPt ? [new THREE.Vector3(snapPt[0], snapPt[1], snapPt[2]), p.clone()] : [p.clone()];
+    var snapHit = nearestOnStrokes(p, Math.max(0.6, brushRadius() * 5), null);
+    if (snapHit){ chainTarget = snapHit.target; chainEnd = snapHit; }
+    strokePts = snapHit ? [snapHit.point.clone(), p.clone()] : [p.clone()];
     strokeMesh = new THREE.Mesh(
       new THREE.SphereGeometry(brushRadius()*1.4, 12, 10),
       new THREE.MeshStandardMaterial({ color:currentColor, roughness:0.45, metalness:0.05 })
@@ -2489,6 +2623,11 @@
   function extendStroke(e){
     var p = pointOnDrawPlane(e, hitPoint);
     if (!p) return;
+    var touchHit = nearestOnStrokes(p, Math.max(0.35, brushRadius() * 3), null);
+    if (touchHit){
+      p = touchHit.point.clone();
+      if (!chainTarget){ chainTarget = touchHit.target; chainEnd = touchHit; }
+    }
     penDot.position.copy(p);
     var last = strokePts[strokePts.length-1];
     if (last.distanceToSquared(p) < 0.006) return;
@@ -2522,24 +2661,52 @@
     drawing = false;
     controls.enabled = true;
     rebuildStroke();
-    if (chainTarget && strokePts.length > 1){
-      // The new line built off an old one: fold it into that stroke.
-      var target = chainTarget, end = chainEnd;
+    var touchedTargets = strokePts.length > 1 ? touchedStrokeTargets(strokePts, Math.max(0.35, brushRadius() * 3)) : [];
+    if (chainTarget && touchedTargets.indexOf(chainTarget) < 0) touchedTargets.unshift(chainTarget);
+    if (touchedTargets.length && strokePts.length > 1){
+      // The new line touched old lines: connect everything it touched
+      // into one part. Touching a path's end continues that path;
+      // touching anywhere else adds the line as a connected path.
+      var target = touchedTargets[0], hitInfo = (chainTarget === target) ? chainEnd : null;
+      var others = touchedTargets.slice(1);
       chainTarget = null; chainEnd = null;
-      var oldPts = target.userData.points.map(function(q){ return q.slice(); });
-      var add = strokePts.map(function(q){ return [q.x, q.y, q.z]; });
-      var combined = end === 'end' ? oldPts.concat(add.slice(1)) : add.slice().reverse().concat(oldPts.slice(1));
-      var rad2 = target.userData.radius || brushRadius();
+      var oldPaths = strokePaths(target).map(function(path){ return path.map(function(q){ return q.slice(); }); });
+      target.updateMatrixWorld(true);
+      var inv = new THREE.Matrix4().copy(target.matrixWorld).invert();
+      var add = strokePts.map(function(q){
+        var v = q.clone().applyMatrix4(inv);
+        return [v.x, v.y, v.z];
+      });
+      var newPaths = oldPaths.map(function(path){ return path.map(function(q){ return q.slice(); }); });
+      var joined = false;
+      if (hitInfo && newPaths[hitInfo.pathIdx]){
+        var hp = newPaths[hitInfo.pathIdx];
+        var first = add[0];
+        var dEnd = Math.hypot(hp[hp.length - 1][0] - first[0], hp[hp.length - 1][1] - first[1], hp[hp.length - 1][2] - first[2]);
+        var dStart = Math.hypot(hp[0][0] - first[0], hp[0][1] - first[1], hp[0][2] - first[2]);
+        if (dEnd < 0.05){ newPaths[hitInfo.pathIdx] = hp.concat(add.slice(1)); joined = true; }
+        else if (dStart < 0.05){ newPaths[hitInfo.pathIdx] = add.slice().reverse().concat(hp.slice(1)); joined = true; }
+      }
+      if (!joined) newPaths.push(add);
+      others.forEach(function(o){
+        strokeWorldPaths(o).forEach(function(path){
+          newPaths.push(path.map(function(q){
+            var v = new THREE.Vector3(q[0], q[1], q[2]).applyMatrix4(inv);
+            return [v.x, v.y, v.z];
+          }));
+        });
+      });
       scene.remove(strokeMesh);
       strokeMesh.geometry.dispose();
       strokeMesh = null; strokePts = [];
-      target.userData.points = combined;
-      rebuildStrokeMesh(target, combined, rad2);
+      setStrokePaths(target, newPaths);
+      others.forEach(function(o){ unregister(o); });
       pushHistory({
-        undo:function(){ target.userData.points = oldPts; rebuildStrokeMesh(target, oldPts, rad2); refreshHelpers(); },
-        redo:function(){ target.userData.points = combined; rebuildStrokeMesh(target, combined, rad2); refreshHelpers(); }
+        undo:function(){ setStrokePaths(target, oldPaths); others.forEach(function(o){ register(o); }); refreshHelpers(); },
+        redo:function(){ setStrokePaths(target, newPaths); others.forEach(function(o){ unregister(o); }); refreshHelpers(); }
       });
       lastTapStrokeMesh = null;
+      select(target);
       refreshHelpers();
       refreshChrome();
       scheduleAutosave();
@@ -2551,7 +2718,9 @@
     var rad = brushRadius();
     strokeMesh = null; strokePts = [];
     mesh.userData = { id:idSeq++, kind:'stroke', name:'Pen stroke', colorHex:currentColor,
-      points:pts, radius:rad, baseRot:[0,0,0] };
+      points:pts, paths:[pts], radius:rad, baseRot:[0,0,0] };
+    mesh.position.set(0, 0, 0);
+    rebuildStrokeMesh(mesh, [pts], rad);
     register(mesh);
     pushHistory(addCommand(mesh));
     // Tap-like? A single point, or a path too short to be a real stroke.
@@ -2624,10 +2793,42 @@
     controls.enabled = true;
     renderer.domElement.style.cursor = tool === 'move' ? 'grab' : 'default';
     if (dragMoved){
-      pushHistory({
-        undo:function(){ targets.forEach(function(t,i){ t.position.copy(froms[i]); }); refreshHelpers(); },
-        redo:function(){ targets.forEach(function(t,i){ t.position.copy(tos[i]); }); refreshHelpers(); }
+      // Lines manipulated into touch connect: a dragged pen part that
+      // now touches another pen part folds into it (Separate lines
+      // pulls them apart again).
+      var mergedDrag = false;
+      targets.forEach(function(t){
+        if (mergedDrag || !t.userData || t.userData.kind !== 'stroke') return;
+        items.forEach(function(o){
+          if (mergedDrag || o === t || !o.userData || o.userData.kind !== 'stroke') return;
+          if (!strokesTouch(t, o, Math.max(0.35, brushRadius() * 3))) return;
+          var oldPaths2 = strokePaths(o).map(function(path){ return path.map(function(q){ return q.slice(); }); });
+          var inv2 = new THREE.Matrix4().copy(o.matrixWorld).invert();
+          var movedPaths = strokeWorldPaths(t).map(function(path){
+            return path.map(function(q){
+              var v = new THREE.Vector3(q[0], q[1], q[2]).applyMatrix4(inv2);
+              return [v.x, v.y, v.z];
+            });
+          });
+          var mergedPaths = oldPaths2.concat(movedPaths);
+          var fromPos = froms[targets.indexOf(t)].clone();
+          var toPos = tos[targets.indexOf(t)].clone();
+          setStrokePaths(o, mergedPaths);
+          unregister(t);
+          pushHistory({
+            undo:function(){ setStrokePaths(o, oldPaths2); register(t); t.position.copy(fromPos); refreshHelpers(); },
+            redo:function(){ setStrokePaths(o, mergedPaths); unregister(t); t.position.copy(toPos); refreshHelpers(); }
+          });
+          select(o);
+          mergedDrag = true;
+        });
       });
+      if (!mergedDrag){
+        pushHistory({
+          undo:function(){ targets.forEach(function(t,i){ t.position.copy(froms[i]); }); refreshHelpers(); },
+          redo:function(){ targets.forEach(function(t,i){ t.position.copy(tos[i]); }); refreshHelpers(); }
+        });
+      }
     }
     refreshChrome();
   }
@@ -2856,9 +3057,10 @@
       copy.traverse(function(n){ if (n.isMesh){ n.castShadow = true; if (n.material && n.material.clone) n.material = n.material.clone(); if (n.geometry && n.geometry.clone) n.geometry = n.geometry.clone(); } });
       copy.userData = Object.assign({}, src.userData, { id:idSeq++, name:src.userData.name + ' mirrored', locked:false });
       if (src.userData.kind === 'stroke' && src.userData.points){
-        var mpts = src.userData.points.map(function(q){ return [-q[0], q[1], q[2]]; });
-        copy.userData.points = mpts;
-        rebuildStrokeMesh(copy, mpts, src.userData.radius || brushRadius());
+        var mpaths = strokePaths(src).map(function(path){ return path.map(function(q){ return [-q[0], q[1], q[2]]; }); });
+        copy.userData.paths = mpaths;
+        copy.userData.points = mpaths[0];
+        rebuildStrokeMesh(copy, mpaths, src.userData.radius || brushRadius());
       } else {
         copy.position.x = -src.position.x;
         copy.rotation.y = -src.rotation.y;
@@ -2876,6 +3078,254 @@
     setSelection(copies, copies[copies.length-1]);
     refreshChrome();
   });
+  // ---------- Part editing: Repair, Smooth, Symmetrize, Separate lines ----------
+  function partMeshes(o){
+    var out = [];
+    o.traverse(function(n){ if (n.isMesh && n.geometry && n.geometry.attributes.position && !n.userData.isTattoo && !n.userData.flag) out.push(n); });
+    return out;
+  }
+  function editTargets(){
+    var targets = unlockedOnly(selection);
+    if (!targets.length){ lockHint(); return null; }
+    return targets;
+  }
+  function editPartGeometry(targets, fn){
+    var edits = [];
+    targets.forEach(function(o){
+      partMeshes(o).forEach(function(m){
+        var before = m.geometry.clone();
+        var after = fn(m.geometry);
+        if (after && after !== m.geometry){
+          edits.push({ mesh:m, before:before, after:after });
+          m.geometry = after;
+        }
+      });
+      if (o.userData.kind === 'stroke'){
+        var oldP = strokePaths(o).map(function(path){ return path.map(function(q){ return q.slice(); }); });
+        var newP = fn(null, oldP);
+        if (newP) edits.push({ stroke:o, beforePaths:oldP, afterPaths:newP });
+      }
+    });
+    if (!edits.length) return false;
+    edits.forEach(function(e){ if (e.stroke) setStrokePaths(e.stroke, e.afterPaths); });
+    targets.forEach(function(o){ if (o.userData.kind !== 'stroke') o.userData.editedGeo = true; });
+    pushHistory({
+      undo:function(){ edits.forEach(function(e){ if (e.stroke) setStrokePaths(e.stroke, e.beforePaths); else e.mesh.geometry = e.before; }); refreshHelpers(); },
+      redo:function(){ edits.forEach(function(e){ if (e.stroke) setStrokePaths(e.stroke, e.afterPaths); else e.mesh.geometry = e.after; }); refreshHelpers(); }
+    });
+    refreshHelpers();
+    refreshChrome();
+    scheduleAutosave();
+    return true;
+  }
+  function repairGeometry(geo){
+    if (!geo || !geo.attributes.position) return null;
+    if (geo.morphAttributes && Object.keys(geo.morphAttributes).length) return null;
+    var pos = geo.attributes.position;
+    geo.computeBoundingBox();
+    var diag = geo.boundingBox ? geo.boundingBox.min.distanceTo(geo.boundingBox.max) : 1;
+    var tol = Math.max(1e-6, diag * 1e-5);
+    function keyOf(i){
+      var k = Math.round(pos.getX(i) / tol) + ',' + Math.round(pos.getY(i) / tol) + ',' + Math.round(pos.getZ(i) / tol);
+      var uv = geo.attributes.uv;
+      if (uv) k += '|' + Math.round(uv.getX(i) / 1e-4) + ',' + Math.round(uv.getY(i) / 1e-4);
+      var si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+      if (si && sw) k += '|' + si.getX(i) + ',' + si.getY(i) + ',' + si.getZ(i) + ',' + si.getW(i) + ',' +
+        Math.round(sw.getX(i) / 1e-3) + ',' + Math.round(sw.getY(i) / 1e-3) + ',' + Math.round(sw.getZ(i) / 1e-3) + ',' + Math.round(sw.getW(i) / 1e-3);
+      return k;
+    }
+    var map = {}, remap = new Array(pos.count), firstOf = [];
+    for (var i = 0; i < pos.count; i++){
+      var k = keyOf(i);
+      if (map[k] === undefined){ map[k] = firstOf.length; firstOf.push(i); }
+      remap[i] = map[k];
+    }
+    var srcIndex = geo.index ? geo.index.array : null;
+    var triCount = srcIndex ? srcIndex.length / 3 : pos.count / 3;
+    function triAt(t, c){ return srcIndex ? srcIndex[t * 3 + c] : t * 3 + c; }
+    var groups = (geo.groups && geo.groups.length) ? geo.groups : [{ start:0, count:triCount * 3, materialIndex:0 }];
+    var newIndex = [], newGroups = [];
+    var pa = pos.array;
+    groups.forEach(function(g){
+      var start = newIndex.length;
+      var t0 = Math.floor(g.start / 3), t1 = Math.floor((g.start + g.count) / 3);
+      for (var t = t0; t < t1; t++){
+        var a = remap[triAt(t, 0)], b = remap[triAt(t, 1)], c = remap[triAt(t, 2)];
+        if (a === b || b === c || a === c) continue;
+        var ia = firstOf[a] * 3, ib = firstOf[b] * 3, ic = firstOf[c] * 3;
+        var ux = pa[ib] - pa[ia], uy = pa[ib + 1] - pa[ia + 1], uz = pa[ib + 2] - pa[ia + 2];
+        var vx = pa[ic] - pa[ia], vy = pa[ic + 1] - pa[ia + 1], vz = pa[ic + 2] - pa[ia + 2];
+        var cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+        if (cx * cx + cy * cy + cz * cz < 1e-14) continue;
+        newIndex.push(a, b, c);
+      }
+      newGroups.push({ start:start, count:newIndex.length - start, materialIndex:g.materialIndex || 0 });
+    });
+    var out = new THREE.BufferGeometry();
+    Object.keys(geo.attributes).forEach(function(name){
+      if (name === 'normal') return;
+      var attr = geo.attributes[name], sz = attr.itemSize, arr = new Float32Array(firstOf.length * sz);
+      for (var v = 0; v < firstOf.length; v++){
+        for (var s2 = 0; s2 < sz; s2++) arr[v * sz + s2] = attr.array[firstOf[v] * sz + s2];
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, sz));
+    });
+    out.setIndex(newIndex);
+    if (geo.groups && geo.groups.length) newGroups.forEach(function(g){ out.addGroup(g.start, g.count, g.materialIndex); });
+    out.computeVertexNormals();
+    return out;
+  }
+  function smoothGeometry(geo){
+    if (!geo || !geo.attributes.position) return null;
+    if (geo.morphAttributes && Object.keys(geo.morphAttributes).length) return null;
+    var g = geo.index ? geo : repairGeometry(geo);
+    if (!g) return null;
+    var pos = g.attributes.position, idx = g.index.array;
+    var tol = 1e-6;
+    var groupOf = new Array(pos.count), groups = [];
+    var gmap = {};
+    for (var i = 0; i < pos.count; i++){
+      var k = Math.round(pos.getX(i) / tol) + ',' + Math.round(pos.getY(i) / tol) + ',' + Math.round(pos.getZ(i) / tol);
+      if (gmap[k] === undefined){ gmap[k] = groups.length; groups.push({ verts:[], nbrs:{} }); }
+      groupOf[i] = gmap[k];
+      groups[gmap[k]].verts.push(i);
+    }
+    for (var t = 0; t < idx.length; t += 3){
+      var tri = [groupOf[idx[t]], groupOf[idx[t + 1]], groupOf[idx[t + 2]]];
+      for (var e = 0; e < 3; e++){
+        var a2 = tri[e], b2 = tri[(e + 1) % 3];
+        if (a2 !== b2){ groups[a2].nbrs[b2] = true; groups[b2].nbrs[a2] = true; }
+      }
+    }
+    var gp = groups.map(function(gr){
+      var v = gr.verts[0];
+      return [pos.getX(v), pos.getY(v), pos.getZ(v)];
+    });
+    function taubinStep(factor){
+      var next = gp.map(function(p, gi){
+        var keys = Object.keys(groups[gi].nbrs);
+        if (!keys.length) return p.slice();
+        var sx = 0, sy = 0, sz = 0;
+        keys.forEach(function(nk){ sx += gp[nk][0]; sy += gp[nk][1]; sz += gp[nk][2]; });
+        var n2 = keys.length;
+        return [p[0] + factor * (sx / n2 - p[0]), p[1] + factor * (sy / n2 - p[1]), p[2] + factor * (sz / n2 - p[2])];
+      });
+      gp = next;
+    }
+    for (var it = 0; it < 3; it++){ taubinStep(0.5); taubinStep(-0.53); }
+    var out = g.clone();
+    var op = out.attributes.position;
+    for (var v2 = 0; v2 < op.count; v2++){
+      var gp2 = gp[groupOf[v2]];
+      op.setXYZ(v2, gp2[0], gp2[1], gp2[2]);
+    }
+    op.needsUpdate = true;
+    out.computeVertexNormals();
+    return out;
+  }
+  document.getElementById('sel-repair').addEventListener('click', function(){
+    var targets = editTargets(); if (!targets) return;
+    var ok = editPartGeometry(targets, function(geo, paths){
+      if (paths) return paths.map(function(path){
+        return path.filter(function(q, i){ return i === 0 || Math.hypot(q[0] - path[i - 1][0], q[1] - path[i - 1][1], q[2] - path[i - 1][2]) > 1e-4; });
+      });
+      return repairGeometry(geo);
+    });
+    if (!ok) showErr('Nothing to repair on that part.');
+  });
+  document.getElementById('sel-smooth').addEventListener('click', function(){
+    var targets = editTargets(); if (!targets) return;
+    var ok = editPartGeometry(targets, function(geo, paths){
+      if (paths) return paths.map(function(path){
+        if (path.length < 3) return path;
+        return path.map(function(q, i){
+          if (i === 0 || i === path.length - 1) return q.slice();
+          var a = path[i - 1], b = path[i + 1];
+          return [(a[0] + q[0] * 2 + b[0]) / 4, (a[1] + q[1] * 2 + b[1]) / 4, (a[2] + q[2] * 2 + b[2]) / 4];
+        });
+      });
+      return smoothGeometry(geo);
+    });
+    if (!ok) showErr('Nothing to smooth on that part.');
+  });
+  document.getElementById('sel-symmetrize').addEventListener('click', function(){
+    var targets = editTargets(); if (!targets) return;
+    var made = [];
+    targets.forEach(function(src){
+      if (src.userData.kind === 'stroke'){
+        var oldP = strokePaths(src).map(function(path){ return path.map(function(q){ return q.slice(); }); });
+        var inv = new THREE.Matrix4().copy(src.matrixWorld).invert();
+        var mirrored = strokeWorldPaths(src).map(function(path){
+          return path.map(function(q){
+            var v = new THREE.Vector3(-q[0], q[1], q[2]).applyMatrix4(inv);
+            return [v.x, v.y, v.z];
+          });
+        });
+        var newP = oldP.concat(mirrored);
+        setStrokePaths(src, newP);
+        pushHistory({
+          undo:function(){ setStrokePaths(src, oldP); refreshHelpers(); },
+          redo:function(){ setStrokePaths(src, newP); refreshHelpers(); }
+        });
+        made.push(src);
+        return;
+      }
+      var twin = src.clone();
+      twin.traverse(function(n){ if (n.isMesh){ n.castShadow = true; if (n.material && n.material.clone) n.material = n.material.clone(); if (n.geometry && n.geometry.clone) n.geometry = n.geometry.clone(); } });
+      twin.position.x = -src.position.x;
+      twin.rotation.y = -src.rotation.y;
+      twin.rotation.z = -src.rotation.z;
+      twin.scale.x = -src.scale.x;
+      var grp = new THREE.Group();
+      grp.userData = { id:idSeq++, kind:'cutpiece', name:src.userData.name + ' symmetrized', colorHex:src.userData.colorHex, editedGeo:true, baseRot:[0,0,0] };
+      grp.add(src);
+      grp.add(twin);
+      unregister(src);
+      register(grp);
+      pushHistory({
+        undo:function(){ unregister(grp); register(src); refreshHelpers(); },
+        redo:function(){ unregister(src); grp.add(src); register(grp); refreshHelpers(); }
+      });
+      made.push(grp);
+    });
+    if (made.length) setSelection(made, made[made.length - 1]);
+    refreshChrome();
+    scheduleAutosave();
+  });
+  document.getElementById('sel-separate-lines').addEventListener('click', function(){
+    var targets = editTargets(); if (!targets) return;
+    var made = [];
+    targets.forEach(function(src){
+      if (!src.userData || src.userData.kind !== 'stroke') return;
+      var paths = strokePaths(src);
+      if (paths.length < 2) return;
+      var oldP = paths.map(function(path){ return path.map(function(q){ return q.slice(); }); });
+      var extras = [];
+      paths.slice(1).forEach(function(path){
+        var m = new THREE.Mesh(buildStrokeGeometry([path], src.userData.radius || brushRadius()),
+          new THREE.MeshStandardMaterial({ color:src.userData.colorHex, roughness:0.45, metalness:0.05 }));
+        m.castShadow = true;
+        m.position.copy(src.position);
+        m.rotation.copy(src.rotation);
+        m.scale.copy(src.scale);
+        m.userData = { id:idSeq++, kind:'stroke', name:'Pen stroke', colorHex:src.userData.colorHex,
+          points:path, paths:[path], radius:src.userData.radius, baseRot:[0,0,0] };
+        register(m);
+        extras.push(m);
+      });
+      setStrokePaths(src, [oldP[0]]);
+      pushHistory({
+        undo:function(){ extras.forEach(function(m){ unregister(m); }); setStrokePaths(src, oldP); refreshHelpers(); },
+        redo:function(){ extras.forEach(function(m){ register(m); }); setStrokePaths(src, [oldP[0]]); refreshHelpers(); }
+      });
+      made.push(src);
+      extras.forEach(function(m){ made.push(m); });
+    });
+    if (!made.length){ showErr('Separate lines works on a connected pen part — draw lines that touch first.'); return; }
+    setSelection(made, made[made.length - 1]);
+    refreshChrome();
+    scheduleAutosave();
+  });
   document.getElementById('sel-delete').addEventListener('click', function(){
     if (selection.length) deleteObjects(selection.slice());
   });
@@ -2890,6 +3340,7 @@
       // can be moved into place right away.
       copy.userData = Object.assign({}, src.userData, { id:idSeq++, name:src.userData.name + ' copy', locked:false });
       if (src.userData.points) copy.userData.points = src.userData.points.map(function(p){ return p.slice(); });
+      if (src.userData.paths) copy.userData.paths = src.userData.paths.map(function(path){ return path.map(function(p){ return p.slice(); }); });
       if (src.userData.flag){
         copy.userData.flag = {
           base: src.userData.flag.base.slice(),
@@ -6220,11 +6671,12 @@
       rotation:[o.rotation.x, o.rotation.y, o.rotation.z],
       scale:o.scale.toArray() };
     if (o.userData.kind === 'shape') d.shapeId = o.userData.shapeId;
-    if (o.userData.kind === 'stroke'){ d.points = o.userData.points; d.radius = o.userData.radius; }
+    if (o.userData.kind === 'stroke'){ d.points = o.userData.points; d.paths = strokePaths(o); d.radius = o.userData.radius; }
     if (o.userData.kind === 'mannequin') d.variant = o.userData.mannequinVariant;
     if (o.userData.kind === 'imported'){ d.importB64 = o.userData.importB64; d.importName = o.userData.importName; if (o.userData.importFormat) d.importFormat = o.userData.importFormat; }
     if (o.userData.kind === 'flagcanvas') d.flagSpec = o.userData.flagSpec;
     if (o.userData.kind === 'cutpiece') d.cutChildren = serializeCutChildren(o);
+    if (o.userData.editedGeo){ d.editedGeo = true; d.cutChildren = serializeCutChildren(o); d.meshEdits = serializeMeshEdits(o); }
     if (o.userData.tattoos && o.userData.tattoos.length) d.tattoos = o.userData.tattoos;
     if (o.userData.fullBodyTattoo) d.fullBodyTattoo = o.userData.fullBodyTattoo;
     if (o.userData.locked) d.locked = true;
@@ -6242,6 +6694,46 @@
   function b64ToF32(b64){
     var buf = b64ToArrayBuffer(b64);
     return new Float32Array(buf);
+  }
+  function u32ToB64(arr){
+    var u = arr instanceof Uint32Array ? arr : new Uint32Array(arr);
+    return bufToB64(u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength));
+  }
+  function b64ToU32(b64){
+    return new Uint32Array(b64ToArrayBuffer(b64));
+  }
+  // Edited geometry (Repair / Smooth) travels per mesh, so a part
+  // keeps its own materials, skeleton and clips across save/load —
+  // only the vertices change.
+  function serializeMeshEdits(root){
+    var out = [];
+    root.traverse(function(n){
+      if (!n.isMesh || !n.geometry || !n.geometry.attributes.position || n.userData.isTattoo) return;
+      var geo = n.geometry, rec = { name:n.name || '', attrs:{} };
+      Object.keys(geo.attributes).forEach(function(name){
+        var attr = geo.attributes[name];
+        rec.attrs[name] = { size:attr.itemSize, data:f32ToB64(attr.array) };
+      });
+      if (geo.index) rec.index = u32ToB64(geo.index.array);
+      if (geo.groups && geo.groups.length) rec.groups = geo.groups.map(function(g){ return { start:g.start, count:g.count, materialIndex:g.materialIndex }; });
+      out.push(rec);
+    });
+    return out;
+  }
+  function applyMeshEdits(root, edits){
+    if (!edits || !edits.length) return;
+    var meshes = [];
+    root.traverse(function(n){ if (n.isMesh && n.geometry && n.geometry.attributes.position && !n.userData.isTattoo) meshes.push(n); });
+    if (meshes.length !== edits.length) return;
+    meshes.forEach(function(m, i){
+      var rec = edits[i], geo = new THREE.BufferGeometry();
+      Object.keys(rec.attrs).forEach(function(name){
+        geo.setAttribute(name, new THREE.BufferAttribute(b64ToF32(rec.attrs[name].data), rec.attrs[name].size));
+      });
+      if (rec.index) geo.setIndex(new THREE.BufferAttribute(b64ToU32(rec.index), 1));
+      if (rec.groups) rec.groups.forEach(function(g){ geo.addGroup(g.start, g.count, g.materialIndex); });
+      m.geometry = geo;
+    });
   }
   function serializeCutChildren(root){
     var out = [];
@@ -6311,27 +6803,22 @@
     return mesh;
   }
   function buildStrokeMesh(d){
-    var pts = (d.points || []).map(function(a){ return new THREE.Vector3(a[0], a[1], a[2]); });
     var rad = d.radius || 0.05;
-    var mesh;
-    if (pts.length < 2){
-      mesh = new THREE.Mesh(new THREE.SphereGeometry(rad * 1.4, 12, 10),
-        new THREE.MeshStandardMaterial({ color:d.colorHex || currentColor, roughness:0.45, metalness:0.05 }));
-      if (pts.length) mesh.position.copy(pts[0]);
-    } else {
-      var curve = new THREE.CatmullRomCurve3(pts);
-      var segs = Math.min(220, Math.max(16, pts.length * 3));
-      mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, rad, 8, false),
-        new THREE.MeshStandardMaterial({ color:d.colorHex || currentColor, roughness:0.45, metalness:0.05 }));
-    }
+    var paths = (d.paths && d.paths.length) ? d.paths : [d.points || []];
+    var mesh = new THREE.Mesh(buildStrokeGeometry(paths, rad),
+      new THREE.MeshStandardMaterial({ color:d.colorHex || currentColor, roughness:0.45, metalness:0.05 }));
     mesh.castShadow = true;
     mesh.userData = { id:0, kind:'stroke', name:'Pen stroke', colorHex:d.colorHex || currentColor,
-      points:d.points, radius:rad, baseRot:[0,0,0] };
+      points:paths[0] || [], paths:paths, radius:rad, baseRot:[0,0,0] };
     return mesh;
   }
   function buildFromData(d){
     var obj = null;
-    if (d.kind === 'shape'){
+    if (d.editedGeo && d.kind === 'cutpiece' && d.cutChildren && d.cutChildren.length){
+      obj = buildCutPiece(d);
+      obj.userData.kind = 'cutpiece';
+      obj.userData.editedGeo = true;
+    } else if (d.kind === 'shape'){
       var def = null;
       SHAPES.forEach(function(s){ if (s.id === d.shapeId) def = s; });
       obj = buildShapeMesh(def || SHAPES[0], d.colorHex || currentColor);
@@ -6353,6 +6840,7 @@
   }
   function finishLoaded(obj, d){
     obj.userData.id = idSeq++;
+    if (d.editedGeo){ obj.userData.editedGeo = true; applyMeshEdits(obj, d.meshEdits); }
     if (d.locked) obj.userData.locked = true;
     if (d.loco) obj.userData.loco = { mode:d.loco.mode || 'idle', speed:d.loco.speed || 1,
       playing:!!d.loco.playing, clip:d.loco.clip || null };
@@ -6977,7 +7465,10 @@
     if (/lock/.test(l)) return p('M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z');
     if (/delete|remove|erase/.test(l)) return p('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6');
     if (/duplicate|copy/.test(l)) return p('M9 9h11v11H9zM5 15V4h11');
-    if (/mirror/.test(l)) return p('M12 3v18M8 7L4 12l4 5M16 7l4 5-4 5');
+    if (/mirror|symmetrize/.test(l)) return p('M12 3v18M8 7L4 12l4 5M16 7l4 5-4 5');
+    if (/repair/.test(l)) return p('M14 7a4 4 0 0 1 5.6-3.6L16 7l1 3 3.6-1A4 4 0 0 1 17 14l-7.5 7.5a2.1 2.1 0 0 1-3-3L14 11');
+    if (/smooth/.test(l)) return p('M3 14c3-6 6-6 9 0s6 6 9 0M3 19c3-6 6-6 9 0s6 6 9 0');
+    if (/separate/.test(l)) return p('M12 3v18M8 8H4M8 16H4M16 8h4M16 16h4');
     if (/cut/.test(l)) return p('M6 6l12 12M18 6L6 18M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4');
     if (/export/.test(l)) return p('M12 15V4M7 9l5-5 5 5M5 20h14');
     if (/import|load/.test(l)) return p('M12 4v11M7 10l5 5 5-5M5 20h14');
