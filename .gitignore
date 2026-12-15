@@ -1,0 +1,49 @@
+# Backups and one-and-done
+*.bak
+*.bak-*
+*.bak-pre-*
+backups/
+deploy-*.ps1
+verify-*.ps1
+serve-check*.ps1
+check-*.ps1
+precheck-*.ps1
+bloom-*.ps1
+probe-*.ps1
+tidy-manifest-*.txt
+# Meshes, libraries, imports (local only, too large / personal)
+mesh.lib/
+mesh-lib1/
+mesh hold/
+library-3d/
+keeper-haul/
+Imports/
+scenes/
+variants/
+zips/
+*.glb
+*.tar
+*.zip
+*.gz
+# Other projects living in this folder
+RimStudio/
+RIMprojects/
+FRP-Workbench/
+living-river-merged/
+visual-lock/
+bloom-verify/
+colorrail-verify/
+cse-verify/
+docs/
+scripts/
+# Runtime / logs / caches
+node_modules/
+.playwright-mcp/
+*.log
+catalog-snapshot.json
+mesh-lib-manifest.json
+desktop.ini
+*.lnk
+live-pull.gz
+bloom-staged.html
+build-a-beast_2.0.html

@@ -1,0 +1,345 @@
+--- raa/tools/transfer_dragon_rig.mjs	2026-12-13 08:36:02.388443491 +0000
++++ raa-fork/tools/transfer_dragon_rig.mjs	2026-12-13 08:56:58.413291096 +0000
+@@ -18,6 +18,16 @@
+  *
+  * The landmark pairs were calibrated on one wyvern source rig and one AI target mesh; check the
+  * landmarks and rest pose against any new mesh before transferring weights.
++ *
++ * FORK (Crumbs Vault, 2026-12-13; upstream MIT, attribution retained):
++ *  1. Landmark auto-calibration — wyvern landmarks are rescaled from reference bounds to the
++ *     actual source/target mesh bounds; non-wyvern (generic) sources derive landmarks from
++ *     their own bone world positions mapped through source->target bounds.
++ *  2. Skin attaches to the actual target mesh node (was hardcoded node 0 / meshes[0]).
++ *  3. Naming relaxed — source mesh/root detected structurally (largest skinned mesh,
++ *     joint common ancestor), no required Body/Translate names.
++ *  Plus scale-relative grid/sigma/smoothing so small meshes are not over-smoothed,
++ *  and region gating only for the calibrated wyvern rig.
+  */
+ import fs from 'fs';
+ import path from 'path';
+@@ -134,8 +144,23 @@
+   return 'TORSO';
+ }
+ 
++// Generic (non-wyvern) bone region by name keywords; used for reporting/fallback only.
++function classifyGenericBone(name) {
++  const n = name.toLowerCase();
++  const side = /left|_l_|\.l\b|l$/.test(n) ? '_L' : /right|_r_|\.r\b|r$/.test(n) ? '_R' : '';
++  if (/leg|thigh|calf|foot|toe|knee|ankle|hind/.test(n)) return 'LEG' + side;
++  if (/wing|arm|hand|finger|claw|elbow|wrist|shoulder|clavicle/.test(n)) return 'WING' + side;
++  if (/tail/.test(n)) return 'TAIL';
++  if (/neck|head|jaw|mouth|ear|eye|horn|snout|ponytail/.test(n)) return 'NECK_HEAD';
++  return 'TORSO';
++}
++let GENERIC_MODE = false;
++
+ // ── Classify target vertex into allowed source regions ──
++// Returns null in generic mode: k-NN locality in warped space gates instead of
++// wyvern-calibrated absolute coordinates, which mis-gate any other creature.
+ function allowedRegionsForTarget(pt, kPt) {
++  if (GENERIC_MODE) return null;
+   const [x, y, z] = pt;
+   // Clear left/right wing outside body core and above legs
+   if (x > 0.085 && y > 0.145) return new Set(['WING_L', 'TORSO']);
+@@ -254,18 +279,22 @@
+   const { gltf: sourceGltf } = await loadGLB(SOURCE_GLB);
+   const { gltf: targetGltf, buf: targetRawBuf } = await loadGLB(TARGET_RAW_GLB);
+ 
+-  // 1. Extract source Body + Face skinned meshes & 123-joint Skin
+-  let kBody = null, kFace = null;
+-  sourceGltf.scene.traverse(o => {
+-    if (o.isSkinnedMesh && o.name.includes('Body')) kBody = o;
+-    if (o.isSkinnedMesh && o.name.includes('Face')) kFace = o;
+-  });
+-  if (!kBody) throw new Error('Source Body skinned mesh not found');
++  // 1. Extract source skinned meshes structurally: largest skinned mesh is the body;
++  // a second mesh named *Face* (if any) joins the reference cloud. No required names.
++  const skinnedMeshes = [];
++  sourceGltf.scene.traverse(o => { if (o.isSkinnedMesh) skinnedMeshes.push(o); });
++  if (!skinnedMeshes.length) throw new Error('No skinned mesh found in source rig');
++  skinnedMeshes.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count);
++  const kBody = skinnedMeshes.find(o => o.name.includes('Body')) || skinnedMeshes[0];
++  const kFace = skinnedMeshes.find(o => o !== kBody && o.name.includes('Face')) || null;
++  console.log(`Source body mesh: "${kBody.name}"${kFace ? `, face mesh: "${kFace.name}"` : ''}`);
+ 
+   const kJoints = kBody.skeleton.bones; // 123 skinned joints
+   const kJointIndexByBone = new Map(kJoints.map((b, i) => [b, i]));
+   const kJointIndexByName = new Map(kJoints.map((b, i) => [b.name, i]));
+-  const kBoneRegion = kJoints.map(b => classifySourceBone(b.name));
++  GENERIC_MODE = !kJoints.some(b => /^Bip001/.test(b.name));
++  const kBoneRegion = kJoints.map(b => GENERIC_MODE ? classifyGenericBone(b.name) : classifySourceBone(b.name));
++  console.log(GENERIC_MODE ? 'Generic source rig: landmarks derived from bone positions + mesh bounds' : 'Wyvern/Biped source rig: calibrated landmarks rescaled to mesh bounds');
+ 
+   // Build full source reference vertex cloud (Body + Face)
+   const kRefVerts = [];
+@@ -312,8 +341,16 @@
+ 
+   // 2. Extract target mesh vertices & build welded spatial graph
+   let tMesh = null;
+-  targetGltf.scene.traverse(o => { if (o.isMesh && !tMesh) tMesh = o; });
++  targetGltf.scene.traverse(o => {
++    if (o.isMesh && (!tMesh || o.geometry.attributes.position.count > tMesh.geometry.attributes.position.count)) tMesh = o;
++  });
+   if (!tMesh) throw new Error('Target mesh not found');
++  // glTF indices of the actual target mesh node/mesh (fork fix: was hardcoded node 0 / meshes[0])
++  const tAssoc = targetGltf.parser && targetGltf.parser.associations
++    ? targetGltf.parser.associations.get(tMesh) : null;
++  const tNodeIdx = tAssoc && tAssoc.nodes !== undefined ? tAssoc.nodes : 0;
++  const tMeshIdx = tAssoc && tAssoc.meshes !== undefined ? tAssoc.meshes : 0;
++  console.log(`Target mesh node: "${tMesh.name}" (node ${tNodeIdx}, mesh ${tMeshIdx})`);
+   tMesh.updateMatrixWorld(true);
+   const tPosAttr = tMesh.geometry.attributes.position;
+   const tNorAttr = tMesh.geometry.attributes.normal;
+@@ -365,19 +402,58 @@
+   }
+   const adjList = adjSets.map(s => Array.from(s));
+ 
+-  // 3. Build Symmetric Anatomical Landmark Pairs (source <-> target)
+-  const uPts = uniqueVerts.map(u => u.p);
++  // 3. Landmark pairs (source <-> target), auto-calibrated to actual mesh bounds.
++  // Source/target world bounds from the reference vertex cloud and target verts.
++  const srcBox = new THREE.Box3();
++  for (const rv of kRefVerts) srcBox.expandByPoint(new THREE.Vector3(...rv.p));
++  const dstBox = new THREE.Box3();
++  for (const u of uniqueVerts) dstBox.expandByPoint(new THREE.Vector3(...u.p));
++  const mapBox = (pt, from, to) => [0,1,2].map(a => {
++    const span = (from.max.getComponent(a) - from.min.getComponent(a)) || 1;
++    const f = (pt[a] - from.min.getComponent(a)) / span;
++    return to.min.getComponent(a) + f * (to.max.getComponent(a) - to.min.getComponent(a));
++  });
++  console.log('Source bounds:', srcBox.min.toArray().map(v=>+v.toFixed(3)), 'to', srcBox.max.toArray().map(v=>+v.toFixed(3)));
++  console.log('Target bounds:', dstBox.min.toArray().map(v=>+v.toFixed(3)), 'to', dstBox.max.toArray().map(v=>+v.toFixed(3)));
++
++  if (GENERIC_MODE) {
++    // Landmarks = each joint's world position, mapped through bounds; plus bounds
++    // corners/center so the TPS does not extrapolate wildly outside the skeleton.
++    // Identity source==target reproduces the skeleton exactly.
++    const gpairs = [];
++    const seen = [];
++    const addPair = (sp) => {
++      if (seen.some(q => Math.hypot(q[0]-sp[0], q[1]-sp[1], q[2]-sp[2]) < 1e-6)) return;
++      seen.push(sp);
++      gpairs.push([sp, mapBox(sp, srcBox, dstBox)]);
++    };
++    for (const b of kJoints) {
++      const wp = new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
++      addPair([wp.x, wp.y, wp.z]);
++    }
++    for (const fx of [0,1]) for (const fy of [0,1]) for (const fz of [0,1]) {
++      addPair([0,1,2].map(a => srcBox.min.getComponent(a) + [fx,fy,fz][a] * (srcBox.max.getComponent(a)-srcBox.min.getComponent(a))));
++    }
++    addPair(srcBox.getCenter(new THREE.Vector3()).toArray());
++    var pairs = gpairs;
++  } else {
++  // Wyvern path: calibrated landmarks live in reference space; rescale reference
++  // bounds -> actual source/target bounds instead of using absolute coordinates.
++  const REF_SRC = new THREE.Box3(new THREE.Vector3(-29.5, 0, -22), new THREE.Vector3(29.5, 7.6, 10.75));
++  const REF_DST = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.448), new THREE.Vector3(0.5, 0.355, 0.452));
++  const uPtsRef = uniqueVerts.map(u => mapBox(u.p, dstBox, REF_DST));
++  const uPts = uPtsRef;
+   const wInner = measureWingSlice(uPts, 0.12, 0.16);
+   const wWrist = measureWingSlice(uPts, 0.21, 0.25);
+   const wMid   = measureWingSlice(uPts, 0.31, 0.36);
+   const wOuter = measureWingSlice(uPts, 0.40, 0.44);
+   const wTip   = measureWingSlice(uPts, 0.46, 0.50);
+ 
+-  const pairs = [];
+-  function addCenter(kPt, tPt) { pairs.push([kPt, tPt]); }
++  var pairs = [];
++  function addCenter(kPt, tPt) { pairs.push([mapBox(kPt, REF_SRC, srcBox), mapBox(tPt, REF_DST, dstBox)]); }
+   function addSym(kPt, tPt) {
+-    pairs.push([kPt, tPt]);
+-    pairs.push([[-kPt[0], kPt[1], kPt[2]], [-tPt[0], tPt[1], tPt[2]]]);
++    addCenter(kPt, tPt);
++    addCenter([-kPt[0], kPt[1], kPt[2]], [-tPt[0], tPt[1], tPt[2]]);
+   }
+ 
+   // Spine & Torso
+@@ -427,6 +503,7 @@
+   addSym([21.5, 4.51, -1.72], [0.420, wOuter ? wOuter.yTrail : 0.245, wOuter ? wOuter.zMin  : -0.06]); // Trailing edge outer
+   addSym([29.5, 4.39,  5.10], [0.488, wTip   ? wTip.yAvg     : 0.255, wTip   ? 0.5*(wTip.zMin+wTip.zMax) : 0.14]); // Wingtip
+ 
++  } // end wyvern landmark branch
+   const srcLandmarks = pairs.map(p => p[0]);
+   const dstLandmarks = pairs.map(p => p[1]);
+   const F_StoT = fitRBF3D(srcLandmarks, dstLandmarks, 1e-5);
+@@ -440,11 +517,36 @@
+   }
+   console.log(`Fitted 3D TPS-RBF on ${pairs.length} symmetric anatomical landmarks (max residual: ${(maxErr * 1000).toFixed(4)} mm)`);
+ 
+-  // 4. Collect source skeleton node tree rooted at `Translate` (all ancestors of Skin-1 joints + all 123 Skin-1 joints)
++  // 4. Collect source skeleton node tree rooted at the joints' common ancestor
++  // (structurally detected; upstream required a node named `Translate`).
+   const neededNodes = new Set();
+   let translateNode = null;
+-  sourceGltf.scene.traverse(o => { if (o.name === 'Translate') translateNode = o; });
+-  if (!translateNode) throw new Error('Translate node not found in source rig');
++  {
++    const ancestorSets = kJoints.map(b => {
++      const set = new Set(); let cur = b;
++      while (cur) { set.add(cur); cur = cur.parent; }
++      return set;
++    });
++    // Deepest node that is an ancestor of every joint (and is itself a joint or
++    // sits directly above the joint tree; never the scene root if avoidable).
++    let cur = kJoints[0];
++    while (cur) {
++      if (ancestorSets.every(set => set.has(cur))) { translateNode = cur; break; }
++      cur = cur.parent;
++    }
++    // Prefer including a named wrapper above the root joint when it has no mesh
++    // and only wraps the skeleton (upstream's Translate role), else root joint.
++    if (translateNode && translateNode.parent && translateNode.parent !== sourceGltf.scene
++        && !translateNode.parent.isMesh
++        && translateNode.parent.children.every(c => ancestorSets.some(set => set.has(c)) || c === translateNode)) {
++      // only climb if parent is not also ancestor of the body mesh
++      let meshUnderParent = false;
++      translateNode.parent.traverse(o => { if (o === kBody) meshUnderParent = true; });
++      if (!meshUnderParent) translateNode = translateNode.parent;
++    }
++  }
++  if (!translateNode) throw new Error('Skeleton root (joint common ancestor) not found in source rig');
++  console.log(`Skeleton root: "${translateNode.name}"`);
+ 
+   for (const b of kJoints) {
+     let cur = b;
+@@ -483,15 +585,16 @@
+     kQuat.normalize();
+ 
+     let tPosArr;
+-    if (node === translateNode) {
+-      // Translate sits at ground origin [0, 0, 0]
++    if (node === translateNode && !GENERIC_MODE) {
++      // Wyvern Translate sits at ground origin [0, 0, 0]
+       tPosArr = [0, 0, 0];
+     } else {
+       tPosArr = F_StoT([kPos.x, kPos.y, kPos.z]);
+       // Gently clamp within target mesh bounding box (with tiny 2mm margin)
+-      tPosArr[0] = Math.max(tBox.min.x + 0.002, Math.min(tBox.max.x - 0.002, tPosArr[0]));
+-      tPosArr[1] = Math.max(tBox.min.y + 0.002, Math.min(tBox.max.y - 0.002, tPosArr[1]));
+-      tPosArr[2] = Math.max(tBox.min.z + 0.002, Math.min(tBox.max.z - 0.002, tPosArr[2]));
++      const margin = 0.001 * tBox.getSize(new THREE.Vector3()).length();
++      tPosArr[0] = Math.max(tBox.min.x + margin, Math.min(tBox.max.x - margin, tPosArr[0]));
++      tPosArr[1] = Math.max(tBox.min.y + margin, Math.min(tBox.max.y - margin, tPosArr[1]));
++      tPosArr[2] = Math.max(tBox.min.z + margin, Math.min(tBox.max.z - margin, tPosArr[2]));
+     }
+     const tPos = new THREE.Vector3(...tPosArr);
+     fittedWorldPos.set(node, tPos);
+@@ -518,7 +621,7 @@
+   }
+ 
+   // Print key fitted bone coordinates for verification
+-  const checkBones = ['Translate', 'Bip001', 'Bip001_Pelvis', 'Bip001_Spine3', 'Bip001_Neck', 'Bip001_Head', 'Bip001_Ponytail1', 'Bip001_Tail', 'Bip001_Tail8', 'Bip001_L_UpperArm', 'Bip001_L_Forearm', 'Bip001_L_Hand', 'Bip001_Xtra0103', 'Bip001_Xtra01Opp03', 'Bip001_L_Thigh', 'Bip001_L_Calf', 'Bip001_L_Foot', 'Bip001_L_Toe12'];
++  const checkBones = GENERIC_MODE ? kJoints.map(b => b.name) : ['Translate', 'Bip001', 'Bip001_Pelvis', 'Bip001_Spine3', 'Bip001_Neck', 'Bip001_Head', 'Bip001_Ponytail1', 'Bip001_Tail', 'Bip001_Tail8', 'Bip001_L_UpperArm', 'Bip001_L_Forearm', 'Bip001_L_Hand', 'Bip001_Xtra0103', 'Bip001_Xtra01Opp03', 'Bip001_L_Thigh', 'Bip001_L_Calf', 'Bip001_L_Foot', 'Bip001_L_Toe12'];
+   console.log('Key fitted bone world positions in target space (meters):');
+   for (const bn of checkBones) {
+     const nd = skelNodes.find(n => n.name === bn);
+@@ -529,7 +632,8 @@
+   }
+ 
+   // 5. Build 3D Spatial Hash Grid of the source rig's skinned reference vertices
+-  const cellSize = 1.5; // source rig units (source wingspan is 60 m)
++  const srcDiag = srcBox.getSize(new THREE.Vector3()).length() || 1;
++  const cellSize = srcDiag / 40; // scale-relative (upstream: 1.5 for a 60 m wingspan)
+   const grid = new Map();
+   function cellKey(cx, cy, cz) { return `${cx},${cy},${cz}`; }
+   for (let i = 0; i < kRefVerts.length; i++) {
+@@ -568,7 +672,7 @@
+             if (!bucket) continue;
+             for (const idx of bucket) {
+               const rv = kRefVerts[idx];
+-              if (!allowed.has(rv.region)) continue;
++              if (allowed && !allowed.has(rv.region)) continue;
+               const d2 = (rv.p[0] - kp[0]) ** 2 + (rv.p[1] - kp[1]) ** 2 + (rv.p[2] - kp[2]) ** 2;
+               cands.push({ idx, d2 });
+             }
+@@ -582,7 +686,7 @@
+     if (cands.length < K) {
+       for (let idx = 0; idx < kRefVerts.length; idx++) {
+         const rv = kRefVerts[idx];
+-        if (!allowed.has(rv.region)) continue;
++        if (allowed && !allowed.has(rv.region)) continue;
+         const d2 = (rv.p[0] - kp[0]) ** 2 + (rv.p[1] - kp[1]) ** 2 + (rv.p[2] - kp[2]) ** 2;
+         cands.push({ idx, d2 });
+       }
+@@ -591,7 +695,7 @@
+     cands.sort((a, b) => a.d2 - b.d2);
+     const topK = cands.slice(0, K);
+     const minD2 = Math.max(1e-6, topK[0].d2);
+-    const sigma2 = Math.max(0.25, minD2 * 2.5);
++    const sigma2 = Math.max((0.008 * srcDiag) ** 2, minD2 * 2.5);
+ 
+     const wMap = new Map();
+     let wTotal = 0;
+@@ -599,7 +703,7 @@
+       const rv = kRefVerts[c.idx];
+       const nDot = Math.max(0, nt[0] * rv.n[0] + nt[1] * rv.n[1] + nt[2] * rv.n[2]);
+       const normalFactor = 0.35 + 0.65 * nDot;
+-      const distFactor = Math.exp(-c.d2 / (2 * sigma2)) / (c.d2 + 0.04);
++      const distFactor = Math.exp(-c.d2 / (2 * sigma2)) / (c.d2 + (0.003 * srcDiag) ** 2);
+       const contrib = distFactor * normalFactor;
+       for (let m = 0; m < 4; m++) {
+         const bw = rv.w[m];
+@@ -613,15 +717,15 @@
+     if (wTotal > 0) {
+       for (const [j, val] of wMap) wMap.set(j, val / wTotal);
+     } else {
+-      wMap.set(kJointIndexByName.get('Bip001_Pelvis') ?? 0, 1.0);
++      wMap.set(0, 1.0);
+     }
+     uWeights[u] = wMap;
+   }
+ 
+   // 7. Mesh-Topology Laplacian Weight Smoothing (18 passes on dense 42K Quad graph
+   // so joint falloff spans ~15-20mm across elbows, shoulders, neck, tail, and wing spars)
+-  console.log('Running 18 passes of mesh-topology Laplacian weight smoothing...');
+-  const SMOOTH_ITERS = 18;
++  const SMOOTH_ITERS = Math.max(2, Math.min(18, Math.round(18 * Math.sqrt(uniqueVerts.length / 42000))));
++  console.log(`Running ${SMOOTH_ITERS} passes of mesh-topology Laplacian weight smoothing (density-scaled)...`);
+   const SELF_WEIGHT = 0.45;
+   let currW = uWeights;
+   for (let iter = 0; iter < SMOOTH_ITERS; iter++) {
+@@ -661,7 +765,7 @@
+     if (s < 1e-6) {
+       zeroWeightCount++;
+       entries.length = 0;
+-      entries.push([kJointIndexByName.get('Bip001_Pelvis') ?? 0, 1.0]);
++      entries.push([0, 1.0]);
+       s = 1.0;
+     }
+     const j4 = [0, 0, 0, 0];
+@@ -742,7 +846,7 @@
+   });
+ 
+   // Attach JOINTS_0 & WEIGHTS_0 to the target mesh primitive
+-  const prim = json.meshes[0].primitives[0];
++  const prim = json.meshes[tMeshIdx].primitives[0];
+   prim.attributes.JOINTS_0 = accJoints;
+   prim.attributes.WEIGHTS_0 = accWeights;
+ 
+@@ -769,18 +873,19 @@
+ 
+   // Add Translate root to scene 0 nodes
+   const translateIdx = nodeIndexByObj.get(translateNode);
+-  json.scenes[0].nodes.push(translateIdx);
++  json.scenes[json.scene ?? 0].nodes.push(translateIdx);
+ 
+   // Add skin 0 and attach to mesh node 0
+   const skinJointIndices = kJoints.map(b => nodeIndexByObj.get(b));
+-  json.skins = [{
+-    name: 'Target_DirectRig_123',
++  json.skins = json.skins || [];
++  json.skins.push({
++    name: GENERIC_MODE ? 'TransferredRig' : 'Target_DirectRig_123',
+     inverseBindMatrices: accIBM,
+     skeleton: translateIdx,
+     joints: skinJointIndices,
+-  }];
+-  json.nodes[0].skin = 0;
+-  json.nodes[0].name = 'Target_Mesh';
++  });
++  const skinIdx = json.skins.length - 1;
++  json.nodes[tNodeIdx].skin = skinIdx;
+ 
+   const finalBin = Buffer.concat(parts);
+   writeGLB(json, finalBin, OUTPUT_RIGGED_GLB);
