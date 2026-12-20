@@ -133,6 +133,23 @@
   }
 
   function loadItem(it) {
+    if (it.format === 'crumbs-map' || it.pack === 'Crumbs Live') {
+      // Crumbs Live map: load through BAB's live-map converter
+      // (edit-only), not the model importer.
+      if (typeof window.__babImportLiveMapJson !== 'function') {
+        setStatus('Live-map hook missing — reload BAB, then tap Crumbs Live again.');
+        return;
+      }
+      setStatus('Loading ' + it.name + '…');
+      fetch(fileUrl(it)).then(function (r) {
+        if (!r.ok) throw new Error('server said ' + r.status);
+        return r.text();
+      }).then(function (text) {
+        window.__babImportLiveMapJson(text, it.file.replace(/\.json$/i, ''));
+        setStatus(it.name + ' is in — edit only, the live game is untouched.');
+      }).catch(function (err) { setStatus('Load failed: ' + err.message); });
+      return;
+    }
     if (it.kind === 'needs-export') {
       setStatus(it.file + ' is .' + it.format + ' — BAB has no loader for that. Export it as .glb from Blender first, then it will load here.');
       return;
