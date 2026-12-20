@@ -245,4 +245,18 @@ whose part is not on the model lands on the whole picked piece and says so.</p>
 between layers, U / V / Scale / Turn / Opacity / Cutout sliders, Mirror,
 Wrap whole, Hide, Remove. <b>Export manifest (.creature.json)</b> writes the
 layers back out hash-pinned to the GLB BAB exports, and the .bab build sheet
-carries them too — drop the pair back in and they land where they were.</p></section></body></html>
+carries them too — drop the pair back in and they land where they were.</p></section><!-- bab-mini-manifest-20261220 --><section><h2>Mini manifest tattoos land too (2026-12-20)</h2>
+<p>BAB Mini now lands manifest tattoos the same way full BAB does — she
+used to spawn a fresh piece and leave the imported model bare. Drop or
+import a model and its <b>.creature.json</b> together, or either one
+first: Mini remembers the other half and the layers land when the pair
+is complete. The hash-pin is checked first; a manifest made for a
+different model is refused in plain words and nothing lands.</p>
+<p>Every layer finds its part by name on the model and composites into
+that part's skin at its stored U/V, scale, turn, opacity, cutout,
+mirror and wrap — patterns and picture layers both. A part that is not
+on the model lands on the whole picked piece and Mini says so. Landed
+layers stay editable in <b>PAINT · Tattoo door</b> (U/V/Scale/Turn/
+Opacity/Cutout, Mirror pair, Wrap full-body, Hide, Layer up/down,
+Remove), and <b>Save manifest</b> writes them back out hash-pinned to
+the GLB Mini exports — round trip closed, same manifest both doors.</p></section></body></html>

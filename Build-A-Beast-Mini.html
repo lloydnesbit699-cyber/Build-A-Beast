@@ -2224,10 +2224,257 @@ setInterval(function(){
 function tattooManifest(root){
   root=root||selected;
   return {paint:{tattooLayers:tattooLayers(root).map(function(L){
-    return {part:L.part,u:L.u,v:L.v,scale:L.scale,turn:L.turn,mirror:!!L.mirror,
-      wrap:!!L.wrap,opacity:L.opacity,cutout:L.cutout||0,hidden:!!L.hidden,art:L.art};
+    var artStr=L.art&&L.art.type==='image'?L.art.data
+      :L.art&&L.art.type==='brush'?L.art.data
+      :'builtin:'+((L.art&&L.art.pattern)||'scale-rows');
+    return {id:L.id||undefined,word:L.word||undefined,
+      kind:L.art&&L.art.type==='image'?'image':'pattern',
+      part:L.part,parts:[L.part],partName:L.partName||undefined,
+      u:L.u,v:L.v,scale:L.scale,turn:L.turn,
+      uv:{u:(L.u||0)+0.5,v:(L.v||0)+0.5,scale:L.scale,turnDeg:L.turn},
+      mirror:!!L.mirror,wrap:!!L.wrap,opacity:L.opacity,cutout:L.cutout||0,
+      hidden:!!L.hidden,art:artStr,artObj:L.art};
   })}};
 }
+
+// ---------- manifest tattoo landing (Lloyd correction 2026-12-20) ----------
+// Mini used to spawn a fresh box/hound for a manifest and store island-
+// shape layers raw (parts[]/uv/art-string), so nothing composited onto
+// the imported model — at best a small image on a spawned face. Now:
+// drop/import model + .creature.json in either order (the other half is
+// remembered), hash-pin checked in plain words, every layer normalized
+// (island + Mini shapes), resolved to a real part on the model by name,
+// composited into that part's skin by refreshTattoo above, editable in
+// the PAINT tattoo door, exported back round-trip. Missing part lands
+// on the whole picked piece and says so.
+var mmPending=null, mmLastModel=null, mmLastResult=null;
+function mmNorm(s){ return String(s==null?'':s).toLowerCase().replace(/[^a-z0-9]/g,''); }
+function mmSha256Pure(buf){
+  var K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  var h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  var bytes=new Uint8Array(buf), bitLen=bytes.length*8;
+  var total=((bytes.length+9+63)>>6)<<6, msg=new Uint8Array(total);
+  msg.set(bytes); msg[bytes.length]=0x80;
+  var dv=new DataView(msg.buffer); dv.setUint32(total-4,bitLen>>>0);
+  dv.setUint32(total-8,Math.floor(bitLen/4294967296));
+  var w=new Uint32Array(64), rr=function(x,n){ return (x>>>n)|(x<<(32-n)); };
+  for(var off=0;off<total;off+=64){
+    for(var i=0;i<16;i++) w[i]=dv.getUint32(off+i*4);
+    for(var j=16;j<64;j++){ var s0=rr(w[j-15],7)^rr(w[j-15],18)^(w[j-15]>>>3);
+      var s1=rr(w[j-2],17)^rr(w[j-2],19)^(w[j-2]>>>10);
+      w[j]=(w[j-16]+s0+w[j-7]+s1)>>>0; }
+    var a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for(var t=0;t<64;t++){
+      var S1=rr(e,6)^rr(e,11)^rr(e,25), ch=(e&f)^(~e&g);
+      var t1=(hh+S1+ch+K[t]+w[t])>>>0, S0=rr(a,2)^rr(a,13)^rr(a,22);
+      var mj=(a&b)^(a&c)^(b&c), t2=(S0+mj)>>>0;
+      hh=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0; }
+    h=[(h[0]+a)>>>0,(h[1]+b)>>>0,(h[2]+c)>>>0,(h[3]+d)>>>0,
+       (h[4]+e)>>>0,(h[5]+f)>>>0,(h[6]+g)>>>0,(h[7]+hh)>>>0]; }
+  return h.map(function(x){ return ('0000000'+x.toString(16)).slice(-8); }).join('');
+}
+function mmSha256(buf){
+  if(window.crypto&&crypto.subtle){
+    return crypto.subtle.digest('SHA-256',buf).then(function(d){
+      return Array.prototype.map.call(new Uint8Array(d),function(b){
+        return ('0'+b.toString(16)).slice(-2); }).join('');
+    }).catch(function(){ return mmSha256Pure(buf); });
+  }
+  return Promise.resolve(mmSha256Pure(buf));
+}
+function mmNormalizeLayer(L,idx){
+  var uv=L.uv||{};
+  var parts=Array.isArray(L.parts)&&L.parts.length?L.parts.slice()
+    :[L.part||L.partName||'whole'];
+  var art=L.artObj||L.art, artObj;
+  if(typeof art==='string'){
+    if(art.indexOf('builtin:')===0) artObj={type:'pattern',pattern:art.slice(8)};
+    else if(art.indexOf('data:image/')===0) artObj={type:'image',data:art};
+    else artObj={type:'pattern',pattern:'scale-rows'};
+  } else if(art&&art.type==='image') artObj={type:'image',data:art.data};
+  else if(art&&art.type==='brush') artObj={type:'brush',data:art.data};
+  else if(art&&art.pattern) artObj={type:'pattern',pattern:art.pattern};
+  else if(L.image) artObj={type:'image',data:L.image};
+  else artObj={type:'pattern',pattern:'scale-rows'};
+  return {id:L.id||('layer-'+(idx+1)),word:L.word||L.name||null,parts:parts,
+    part:parts[0],partName:L.partName||null,
+    u:uv.u!=null?uv.u-0.5:(L.u||0),
+    v:uv.v!=null?uv.v-0.5:(L.v||0),
+    scale:uv.scale!=null?uv.scale:(L.scale!=null?L.scale:1.2),
+    turn:uv.turnDeg!=null?uv.turnDeg:(L.turn||0),
+    opacity:L.opacity!=null?L.opacity:0.85,
+    cutout:L.cutout||0,mirror:!!L.mirror,wrap:!!L.wrap,hidden:!!L.hidden,
+    art:artObj};
+}
+function mmPartKeyMap(root,man){
+  var map={};
+  root.traverse(function(mesh){
+    if(!mesh.isMesh) return;
+    var key=meshPartKey(mesh,root);
+    if(!map[mmNorm(key)]) map[mmNorm(key)]=key;
+    var n=mesh;
+    while(n&&n!==root){
+      if(n.name&&!map[mmNorm(n.name)]) map[mmNorm(n.name)]=key;
+      if(n.userData&&n.userData.partId&&!map[mmNorm(n.userData.partId)])
+        map[mmNorm(n.userData.partId)]=key;
+      n=n.parent;
+    }
+  });
+  ((man&&man.parts)||[]).forEach(function(p){
+    if(p&&p.id&&p.word&&map[mmNorm(p.word)]&&!map[mmNorm(p.id)])
+      map[mmNorm(p.id)]=map[mmNorm(p.word)];
+  });
+  map[mmNorm('whole')]='whole';
+  return map;
+}
+function mmApplyManifest(root,man,sourceName){
+  var raw=(man.paint&&man.paint.tattooLayers)||[];
+  var map=mmPartKeyMap(root,man), layers=[], missing=[];
+  raw.slice(0,24).forEach(function(L,i){
+    var base=mmNormalizeLayer(L,i);
+    base.parts.forEach(function(p){
+      var key=map[mmNorm(p)];
+      var one=JSON.parse(JSON.stringify(base));
+      if(key){ one.part=key; one.partName=partWord(key); }
+      else { one.part='whole'; one.partName='Whole piece (no '+p+' on this model)';
+        if(missing.indexOf(p)<0) missing.push(p); }
+      layers.push(one);
+    });
+  });
+  layers=layers.slice(0,24);
+  root.userData.tattooLayers=layers;
+  root.userData.tattooActive=Math.max(0,layers.length-1);
+  layers.forEach(function(L){
+    if(L.art&&(L.art.type==='image'||L.art.type==='brush')&&L.art.data){
+      var k=L.art.data.slice(0,64)+L.art.data.length;
+      if(!tatImgCache[k]){
+        var img=new Image();
+        img.onload=function(){ tatTexCache={}; root.traverse(function(m){ if(m.isMesh) m.userData.tattooSig=''; }); refreshTattoo(root); };
+        img.src=L.art.data; tatImgCache[k]=img;
+      }
+    }
+  });
+  select(root);
+  if(partScope.root!==root) setPartScope(root,root,'whole');
+  refreshTattoo(root); renderTree(); syncTattooDoor();
+  var painted=0;
+  root.traverse(function(m){ if(m.isMesh&&m.userData.tattooClone) painted++; });
+  var msg='Manifest tattoos landed on '+(root.userData.name||'piece')+' — '+
+    layers.length+' layer(s) on '+painted+' part mesh(es). Edit them in PAINT · Tattoo.';
+  if(missing.length) msg+=' No part named '+missing.join(', ')+
+    ' on this model, so that layer landed on the whole picked piece.';
+  say(msg);
+  mmLastResult={applied:true,layers:layers.length,painted:painted,
+    missing:missing,rootName:root.userData.name||null,source:sourceName||null};
+  return mmLastResult;
+}
+function mmPinRefusal(man,model){
+  if(!man.glbSha256&&!man.glbBytes) return null;
+  if(!model||!model.sha256) return null;
+  if(man.glbBytes&&model.bytes&&man.glbBytes!==model.bytes)
+    return 'That manifest was made for a different model file — its size does not match '+
+      model.name+', so no tattoos landed. The model imported plain.';
+  if(man.glbSha256&&man.glbSha256!==model.sha256)
+    return 'That manifest was made for a different model file — the hash-pin does not match '+
+      model.name+', so no tattoos landed. The model imported plain.';
+  return null;
+}
+function mmLandOnModel(man,sourceName){
+  var model=mmLastModel;
+  return Promise.resolve(model&&model.shaPromise).then(function(sha){
+    if(model&&sha) model.sha256=sha;
+    var refusal=mmPinRefusal(man,model);
+    if(refusal){ say('▲ '+refusal);
+      mmLastResult={applied:false,refused:refusal,layers:0,painted:0,missing:[]};
+      return mmLastResult; }
+    mmPending=null;
+    return mmApplyManifest(model.root,man,sourceName);
+  });
+}
+function mmHandleManifest(man,sourceName){
+  if(!man||typeof man!=='object'){ say('That manifest did not read.'); return Promise.resolve(null); }
+  var layers=(man.paint&&man.paint.tattooLayers)||[];
+  if(!layers.length||man.preset){
+    var root=loadManifestObject(man);
+    return Promise.resolve(root?{applied:!!layers.length,spawned:true,
+      layers:(root.userData.tattooLayers||[]).length}:null);
+  }
+  if(mmLastModel&&mmLastModel.root&&items.indexOf(mmLastModel.root)>=0)
+    return mmLandOnModel(man,sourceName);
+  if(selected&&selected.userData.kind==='library'){
+    mmLastModel={root:selected,name:selected.userData.name||'model',bytes:0,sha256:null};
+    return mmLandOnModel(man,sourceName);
+  }
+  mmPending={man:man,sourceName:sourceName||null};
+  say('Manifest remembered — '+layers.length+' tattoo layer(s) waiting. '+
+    'Now import or drop the model she belongs to and they land on her parts.');
+  mmLastResult={applied:false,waiting:true,layers:layers.length,painted:0,missing:[]};
+  return Promise.resolve(mmLastResult);
+}
+function mmRememberModel(root,buf,name){
+  if(!root) return null;
+  var copy=buf&&buf.slice?buf.slice(0):buf;
+  mmLastModel={root:root,name:name||root.userData.name||'model',
+    bytes:buf?buf.byteLength:0,sha256:null,
+    shaPromise:copy?mmSha256(copy):Promise.resolve(null)};
+  if(mmPending){
+    var p=mmPending;
+    mmLandOnModel(p.man,p.sourceName);
+  }
+  return root;
+}
+function mmHandleFiles(files){
+  var list=Array.prototype.slice.call(files||[]);
+  var models=list.filter(function(f){ return /\.(glb|obj|stl)$/i.test(f.name); });
+  var mans=list.filter(function(f){ return /\.json$/i.test(f.name); });
+  var imgs=list.filter(function(f){ return /^image\//.test(f.type||'')||
+    /\.(png|jpe?g|webp|gif)$/i.test(f.name); });
+  var chain=Promise.resolve();
+  models.forEach(function(f){
+    chain=chain.then(function(){ return f.arrayBuffer().then(function(buf){
+      var root=importModelBuffer(buf,f.name,null,f.name.replace(/\.[^.]+$/,''));
+      if(root) say('Import — '+f.name+' placed as its own movable part.');
+      return root;
+    }); });
+  });
+  mans.forEach(function(f){
+    chain=chain.then(function(){ return f.text().then(function(t){
+      return mmHandleManifest(JSON.parse(t),f.name);
+    }).catch(function(){ say('▲ Import manifest failed — JSON did not read.'); }); });
+  });
+  imgs.forEach(function(f){
+    chain=chain.then(function(){ return f.arrayBuffer().then(function(buf){
+      var bytes=new Uint8Array(buf), bin='';
+      for(var i=0;i<bytes.length;i+=8192)
+        bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+      addTattooImage('data:'+(f.type||'image/png')+';base64,'+btoa(bin));
+    }); });
+  });
+  if(!models.length&&!mans.length&&!imgs.length&&list.length)
+    say('▲ Mini takes a model (.glb/.obj/.stl), a .creature.json manifest, or a picture — drop those.');
+  return chain;
+}
+window.addEventListener('dragover',function(e){
+  if(e.dataTransfer&&Array.prototype.indexOf.call(e.dataTransfer.types||[],'Files')>=0)
+    e.preventDefault();
+});
+window.addEventListener('drop',function(e){
+  if(!e.dataTransfer||!e.dataTransfer.files||!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  mmHandleFiles(e.dataTransfer.files);
+});
+window.__miniManifest={
+  handle:mmHandleManifest, files:mmHandleFiles, apply:mmApplyManifest,
+  normalize:mmNormalizeLayer,
+  pending:function(){ return !!mmPending; },
+  lastModel:function(){ return mmLastModel?{name:mmLastModel.name,
+    bytes:mmLastModel.bytes,sha256:mmLastModel.sha256}:null; },
+  lastResult:function(){ return mmLastResult; },
+  layers:function(){ return selected?tattooLayers(selected):[]; },
+  setProps:function(props){ return setTattooProps(props); },
+  exportManifest:function(){ return mmExportManifest(selected,true); }
+};
+
 function addTattooLayer(art,root){
   root=root||selected;
   if(!root){ say('Pick a piece first — tattoo locks to the picked part.'); return false; }
@@ -2248,7 +2495,9 @@ function addTattooLayer(art,root){
 function addTattooImage(dataUrl,root){
   var img=new Image();
   tatImgCache[dataUrl.slice(0,64)+dataUrl.length]=img;
-  img.onload=function(){ refreshTattoo(root||selected); };
+  img.onload=function(){ tatTexCache={}; var r=root||selected;
+    if(r) r.traverse(function(m){ if(m.isMesh) m.userData.tattooSig=''; });
+    refreshTattoo(r); };
   img.src=dataUrl;
   return addTattooLayer({type:'image',data:dataUrl},root);
 }
@@ -2740,18 +2989,57 @@ function pieceManifest(root){
       sx:root.scale.x,sy:root.scale.y,sz:root.scale.z,ry:root.rotation.y},
     gait:u.gait||null,palette:u.palette||null,skinLayers:u.skinLayers||[],
     finish:u.finish||null,treeState:collectTreeState(root),
+    parts:mmManifestParts(root),
     paint:tattooManifest(root).paint};
+}
+function mmManifestParts(root){
+  var seen={}, out=[];
+  root.traverse(function(m){
+    if(!m.isMesh) return;
+    var key=meshPartKey(m,root);
+    if(!seen[key]){ seen[key]=1; out.push({id:key,word:partWord(key)}); }
+  });
+  return out;
+}
+function mmExportManifest(root,infoOnly){
+  root=root||selected; if(!root) return Promise.resolve(null);
+  var man=pieceManifest(root);
+  man.id=(root.userData.name||'piece').toLowerCase().replace(/[^a-z0-9]+/g,'-');
+  man.word=root.userData.name||'piece';
+  man.glb=man.id+'.glb';
+  var info=null;
+  try{ info=exportGLB(root,true); }catch(e){}
+  var finish=function(sha,bytes){
+    if(sha){ man.glbSha256=sha; man.glbBytes=bytes; }
+    if(!infoOnly){
+      downloadBlob(new Blob([JSON.stringify(man,null,2)],
+        {type:'application/json'}),man.id+'.creature.json');
+      say('Manifest saved — tattoo layers hash-pinned to her GLB, same placement in BAB, Mini, Dragon Island.');
+    }
+    return man;
+  };
+  if(info&&info.glbBytes){
+    var bytes=info.glbBytes.buffer?info.glbBytes.buffer.slice(
+      info.glbBytes.byteOffset,info.glbBytes.byteOffset+info.glbBytes.byteLength)
+      :info.glbBytes;
+    return mmSha256(bytes).then(function(sha){ return finish(sha,bytes.byteLength); });
+  }
+  return Promise.resolve(finish(null,0));
 }
 function saveManifest(){
   if(!selected){ say('Pick a piece first to save its manifest.'); return false; }
-  downloadBlob(new Blob([JSON.stringify(pieceManifest(selected),null,2)],
-    {type:'application/json'}),
-    (selected.userData.name||'piece').replace(/\s+/g,'-')+'.creature.json');
-  say('Manifest saved — shape/creature, pose, palette, tattoo layers in one JSON.');
+  mmExportManifest(selected,false);
   return true;
 }
 function loadManifestObject(man){
   if(!man||typeof man!=='object'){ say('That manifest did not read.'); return null; }
+  var rawLayers=(man.paint&&man.paint.tattooLayers)||[];
+  if(rawLayers.length&&!man.preset&&
+     ((mmLastModel&&items.indexOf(mmLastModel.root)>=0)||
+      (selected&&selected.userData.kind==='library'))){
+    mmHandleManifest(man,man.name||man.word||'manifest');
+    return mmLastModel?mmLastModel.root:selected;
+  }
   var root=null;
   if(man.preset==='aetherion') root=window.__miniStage3.addDragon();
   else if(man.kind==='creature'||man.preset) root=addCreature(man.preset||'hound');
@@ -2769,19 +3057,14 @@ function loadManifestObject(man){
     if(man.gait) root.userData.gait=man.gait;
   }
   var layers=(man.paint&&man.paint.tattooLayers)||[];
-  root.userData.tattooLayers=layers.slice(0,24);
-  root.userData.tattooActive=Math.max(0,root.userData.tattooLayers.length-1);
-  root.userData.tattooLayers.forEach(function(L){
-    if(L.art&&L.art.data){
-      var img=new Image();
-      tatImgCache[L.art.data.slice(0,64)+L.art.data.length]=img;
-      img.onload=function(){ refreshTattoo(root); };
-      img.src=L.art.data;
-    }
-  });
   applyTreeState(root,man.treeState);
-  select(root); refreshTattoo(root); renderTree(); syncTattooDoor();
-  say('Manifest loaded: '+(man.name||'piece')+' with '+layers.length+' tattoo layer(s).');
+  if(layers.length){
+    mmApplyManifest(root,man,man.name||man.word||'manifest');
+  } else {
+    root.userData.tattooLayers=[]; root.userData.tattooActive=0;
+    select(root); refreshTattoo(root); renderTree(); syncTattooDoor();
+    say('Manifest loaded: '+(man.name||'piece')+' with 0 tattoo layer(s).');
+  }
   return root;
 }
 document.getElementById('tatglb').addEventListener('click',function(){ exportGLB(); });
@@ -2790,7 +3073,7 @@ document.getElementById('tatmanfile').addEventListener('change',function(e){
   var f=e.target.files&&e.target.files[0]; if(!f) return;
   var reader=new FileReader();
   reader.onload=function(){
-    try{ loadManifestObject(JSON.parse(reader.result)); }
+    try{ mmHandleManifest(JSON.parse(reader.result),f.name); }
     catch(err){ say('That manifest JSON did not read — nothing changed.'); }
   };
   reader.readAsText(f); e.target.value='';
@@ -3164,9 +3447,9 @@ function importModelBuffer(buf,fileName,mtlText,displayName){
   var ext=(fileName||'').split('.').pop().toLowerCase();
   var name=displayName||(fileName||'Library part').replace(/\.[^.]+$/,'');
   try{
-    if(ext==='glb') return finishImport(parseGLB(buf),name);
-    if(ext==='obj') return finishImport(parseOBJ(new TextDecoder().decode(buf),mtlText),name);
-    if(ext==='stl') return finishImport(parseSTL(buf),name);
+    if(ext==='glb') return mmRememberModel(finishImport(parseGLB(buf),name),buf,fileName||name);
+    if(ext==='obj') return mmRememberModel(finishImport(parseOBJ(new TextDecoder().decode(buf),mtlText),name),buf,fileName||name);
+    if(ext==='stl') return mmRememberModel(finishImport(parseSTL(buf),name),buf,fileName||name);
   }catch(e){
     say('▲ '+name+' did not parse in Mini ('+e.message+') — full BAB may take it.');
     return null;
@@ -4064,11 +4347,12 @@ function removeColorFromRail(hex){
 function openImportDoor(){
   document.getElementById('librarydoor').classList.remove('open');
   document.getElementById('importdoor').classList.add('open');
-  say('Import — Library, GLB / OBJ / STL, or manifest.');
+  say('Import — Library, model, manifest, or model + manifest together. Drag-and-drop works too.');
   return true;
 }
 (function(){
   var file=document.getElementById('importfile'),mode='';
+  file.multiple=true;
   function pick(m,accept){mode=m;file.accept=accept;file.click();}
   document.getElementById('importbtn').addEventListener('click',function(){
     var door=document.getElementById('importdoor');
@@ -4081,21 +4365,14 @@ function openImportDoor(){
     document.getElementById('importdoor').classList.remove('open');
     openLibrary();});
   document.getElementById('import-glb').addEventListener('click',function(){
-    pick('model','.glb,.obj,.stl,model/gltf-binary');});
+    pick('model','.glb,.obj,.stl,.json,model/gltf-binary,application/json');});
   document.getElementById('import-manifest').addEventListener('click',function(){
     pick('manifest','.json,.creature.json,application/json');});
   file.addEventListener('change',function(){
-    var f=file.files&&file.files[0];if(!f)return;
-    if(mode==='manifest'){
-      f.text().then(function(t){loadManifestObject(JSON.parse(t));})
-      .catch(function(){say('▲ Import manifest failed — JSON did not read.');});
-    }else{
-      f.arrayBuffer().then(function(buf){
-        var root=importModelBuffer(buf,f.name,null,
-          f.name.replace(/\.[^.]+$/,''));
-        if(root)say('Import — '+f.name+' placed as its own movable part.');
-      }).catch(function(e){say('▲ Import failed: '+e.message);});
-    }
+    var files=file.files?Array.prototype.slice.call(file.files):[];
+    if(!files.length)return;
+    document.getElementById('importdoor').classList.remove('open');
+    mmHandleFiles(files);
     file.value='';
   });
 })();
@@ -4671,10 +4948,10 @@ if(location.search.indexOf('test=1')>=0){
   var man=api5.manifest().paint.tattooLayers[0];
   ck('tattooManifest',man.part==='wing_left'&&man.u===0.2&&man.v===-0.1&&man.scale===1.5&&
     man.turn===30&&man.opacity===0.7&&man.cutout===20&&man.mirror===true&&
-    man.art.type==='pattern'&&man.art.pattern==='ember-cracks');
+    man.art==='builtin:ember-cracks'&&man.artObj.type==='pattern'&&man.parts[0]==='wing_left'&&Math.abs(man.uv.u-0.7)<1e-9);
   ck('tattooMirrorPair',api5.tattooState().scopedMapped>=2);
   ck('tattooImage',api5.addImage('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=')&&
-    api5.tattooState().layers===2&&api5.manifest().paint.tattooLayers[1].art.type==='image');
+    api5.tattooState().layers===2&&api5.manifest().paint.tattooLayers[1].artObj.type==='image');
   api5.setTattoo({wrap:true});
   ck('tattooWrap',api5.manifest().paint.tattooLayers[1].wrap===true);
   // tattoo layers ride the scene save
@@ -4705,7 +4982,7 @@ if(location.search.indexOf('test=1')>=0){
   ck('brushLayer',api6.commitBrushData(
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=')&&
     api5.tattooState().layers===brushBefore+1&&
-    api5.manifest().paint.tattooLayers[brushBefore].art.type==='brush');
+    api5.manifest().paint.tattooLayers[brushBefore].artObj.type==='brush');
   var glb2=api6.exportGLB(true);
   ck('glbAfterBrush',glb2.images>=1&&glb2.helpersExcluded===true);
 
@@ -4864,8 +5141,19 @@ if(location.search.indexOf('test=1')>=0){
   ck('mouseWheelZoom',mcam.dist<mDist);
   key('2'); /* Grab: old left-drag move still armed on a picked piece */
   ck('mouseMapNamed',window.__miniMouse.map.indexOf('right pan')>=0);
+  var mmN=window.__miniManifest.normalize({parts:['wing-left'],
+    uv:{u:0.5,v:0.55,scale:0.8,turnDeg:15},opacity:0.9,
+    art:'builtin:ember-cracks'},0);
+  ck('manifestNormalize',mmN.part==='wing-left'&&mmN.u===0&&
+    Math.abs(mmN.v-0.05)<1e-9&&mmN.scale===0.8&&mmN.turn===15&&
+    mmN.art.type==='pattern'&&mmN.art.pattern==='ember-cracks');
+  var mmImg=window.__miniManifest.normalize({part:'head',u:0.1,v:0,
+    art:{type:'image',data:'data:image/png;base64,x'}},1);
+  ck('manifestNormalizeMini',mmImg.part==='head'&&mmImg.art.type==='image');
+  ck('manifestDropDoor',typeof window.__miniManifest.files==='function'&&
+    document.getElementById('importfile').multiple===true);
   pass=checks.every(function(c){return c.slice(-1)==='1';});
-  document.title='MINI-STAGE15-TEST '+(pass?'PASS':'FAIL')+' entries='+REG.length+
+  document.title='MINI-STAGE16-TEST '+(pass?'PASS':'FAIL')+' entries='+REG.length+
     ' wired='+wiredCount+' modifyRows='+rows+' '+checks.join(' ')+' '+window.__miniMenu.counts;
 }
 })();
