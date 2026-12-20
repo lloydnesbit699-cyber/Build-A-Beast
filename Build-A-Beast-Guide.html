@@ -232,4 +232,17 @@ Escape steps back through trays you opened.</p>
 anywhere on the canvas — a mint dashed frame shows where it will land.
 Left mouse hold orbits, right mouse hold pans, wheel zooms. PAINT tray →
 Color wheel: tap the disc, set Brightness, <b>Add color</b> sets it in your
-rail, <b>Remove color</b> takes the last added color off.</p></section></body></html>
+rail, <b>Remove color</b> takes the last added color off.</p></section><!-- bab-manifest-tattoo-20261220 --><section><h2>Manifest tattoos land (2026-12-20)</h2>
+<p>Drop a model and its <b>.creature.json</b> manifest together — or either
+one first, BAB remembers the other half. The manifest's hash-pin is checked
+against the model file before anything lands: a manifest made for a
+different model is refused in plain words and the model imports plain.</p>
+<p>Each tattoo layer finds its part by name and composites into that part's
+skin at its stored U/V placement — patterns (ember-cracks, lantern-spots,
+frost-rime, scale-rows, feather-scallop) and picture layers both. A layer
+whose part is not on the model lands on the whole picked piece and says so.</p>
+<p><b>PAINT tray → Manifest tattoos</b> keeps landed layers editable: step
+between layers, U / V / Scale / Turn / Opacity / Cutout sliders, Mirror,
+Wrap whole, Hide, Remove. <b>Export manifest (.creature.json)</b> writes the
+layers back out hash-pinned to the GLB BAB exports, and the .bab build sheet
+carries them too — drop the pair back in and they land where they were.</p></section></body></html>
