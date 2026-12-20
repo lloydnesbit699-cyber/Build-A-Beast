@@ -11929,9 +11929,23 @@ input:focus-visible{outline:3px solid #FFF3D6;outline-offset:2px}
       else models.push(f);
     });
     var chain = Promise.resolve();
+    // A model in the same drop invalidates the remembered model:
+    // identity is bytes, not filename. Manifests arriving with a
+    // model wait as pending and pin-check against the fresh import,
+    // never against a stale same-name predecessor.
+    if (models.length) mtLastModel = null;
     manifests.forEach(function(f){
       chain = chain.then(function(){ return f.text().then(function(tx){
-        try{ mtHandleManifest(JSON.parse(tx), f.name); }
+        try{
+          var manifest = JSON.parse(tx);
+          if (models.length &&
+              ((manifest.paint && manifest.paint.tattooLayers) || []).length){
+            window.__babLastManifest = manifest;
+            mtPending = { manifest:manifest, sourceName:f.name };
+            mtLastResult = { applied:false, waiting:true,
+              layers:manifest.paint.tattooLayers.length };
+          } else mtHandleManifest(manifest, f.name);
+        }
         catch(e){ showErr('Could not read manifest "' + f.name + '" — it is not valid JSON.'); }
       }); });
     });
@@ -16228,7 +16242,7 @@ function liveImportMapJson(text, fallbackName){
     var jsonPad = (4 - (jsonBytes.length % 4)) % 4;
     var bin = new Uint8Array(binLen);
     var off = 0;
-    binParts.forEach(function(p){ bin.set(p, off); off += p.byteLength; });
+    binParts.forEach(function(p){ bin.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), off); off += p.byteLength; });
     if (asText){
       // .gltf: the same document as JSON text, its one buffer carried
       // inside as a data URI, so the file stands alone anywhere.
